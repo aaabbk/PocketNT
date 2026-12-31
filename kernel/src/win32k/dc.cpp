@@ -121,9 +121,12 @@ std::shared_ptr<Dc> dc_get(u64 hdc) {
             d->wide = screen()->width;
         } else if (w) {
             Window* t = w->canvas();
-            ensure_surface(t);
+            // Nothing can be drawn on a window that does not show, and many never do: its picture is made when it shows.
+            if (really_visible(w)) ensure_surface(t);
             gen = layout_generation();
-            if (!d->surface || d->surface->external != t->surf || d->surface->width != t->surf_w) {
+            if (!t->surf) {
+                d->surface = gdi_get_as<Bitmap>(stock_object(21), GDI_BITMAP);  // the least there is, as in a new memory DC
+            } else if (!d->surface || d->surface->external != t->surf || d->surface->width != t->surf_w) {
                 d->surface = std::make_shared<Bitmap>();
                 d->surface->width = t->surf_w;
                 d->surface->height = t->surf_h;
@@ -143,6 +146,7 @@ std::shared_ptr<Dc> dc_get(u64 hdc) {
         base.push_back(Rect{0, 0, d->surface->width, d->surface->height});
     }
     if (d->has_paint) base = intersect_with(base, offset(d->paint, d->base_x, d->base_y));
+    if (d->has_within) base = intersect_all(base, shifted(d->within, d->base_x, d->base_y));
     if (d->has_region) base = intersect_all(base, shifted(d->region, d->base_x, d->base_y));
     d->clips = std::move(base);
     d->layout = gen;
@@ -198,13 +202,14 @@ NTSYS(NtUserGetDCEx) {
     if (!w) return 0;
     u32 fl = c.arg32(2);
     u64 h = window_dc(w, (fl & 1) != 0, nullptr, fl);
-    // DCX_INTERSECTRGN 0x80: draw within the region (screen coordinates for a window DC).
+    // DCX_INTERSECTRGN 0x80: draw within the region (screen coordinates for a window DC). It is not the clip region the program
+    // selects: uxtheme sets that one back, and then draws an old edge where the region leaves out a control's own.
     if ((fl & 0x80) && c.arg(1) > 1)
         if (auto rg = get_region(c.arg(1))) {
             auto d = gdi_get_as<Dc>(h, GDI_DC);
             const Rect& r = (fl & 1) ? w->rect() : w->client();
-            d->region = shifted(rg->rects, -r.left, -r.top);
-            d->has_region = true;
+            d->within = shifted(rg->rects, -r.left, -r.top);
+            d->has_within = true;
             d->layout = ~0ull;
         }
     return h;
@@ -456,6 +461,7 @@ NTSYS(NtUserBeginPaint) {
     w->painting = true;
     w->set_update(Rect{});
     w->erase = false;
+    if (!upd.empty() && really_visible(w)) await_paint(w);
     repaint_children(w, upd);
     erase_siblings(w, upd);
     u64 hdc = window_dc(w, false, &upd);

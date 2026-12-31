@@ -457,10 +457,11 @@ NTSYS(NtUserGetUpdateRgn) {
 // ---- scrolling ----------------------------------------------------------------------------
 
 // Moves the pixels of `area` (screen coordinates) that w shows; returns what is to be drawn
-// anew: the area the source did not cover.
-static Rects scroll_bits(Window* w, i32 dx, i32 dy, const Rect& area, const Rect& clip) {
+// anew: the area the source did not cover. Windows inside w stay as they are if they do not move along (clip_children):
+// the header of a list is no part of what the list scrolls.
+static Rects scroll_bits(Window* w, i32 dx, i32 dy, const Rect& area, const Rect& clip, bool clip_children) {
     Rect to = intersect(intersect(offset(area, dx, dy), clip), w->client());
-    Rects vis = visible_region(w, false, false);
+    Rects vis = visible_region(w, false, clip_children);
     Rects fresh = intersect_with(vis, intersect(intersect(area, clip), w->client()));
     // Only what is wholly visible, source and destination, can be copied.
     Rects ok = intersect_all(intersect_with(vis, to), shifted(vis, dx, dy));
@@ -496,11 +497,10 @@ static void give_update(u64 hrgn, u64 prect, const Rects& fresh, Window* w) {  /
     if (prect) *gp<Rect>(prect) = bounds(local);
 }
 
-// What came free shows what was there before until the program has painted: nobody is to see that. A program that takes longer
-// is not waited for the next time.
-static void scrolled(Window* w, const Rects& fresh) {
+// Nobody is to see a window that is not yet painted: one that has scrolled, where what came free shows what was there before, or one
+// that clears its ground first. A program that takes longer is not waited for the next time.
+void await_paint(Window* w) {
     constexpr u64 kPaintTime = 20;
-    if (fresh.empty()) return;
     const u64 now = now_ms();
     if (!w->paint_by) w->paint_by = now + kPaintTime;
     if (w->paints_late || now >= w->paint_by) return;
@@ -509,7 +509,11 @@ static void scrolled(Window* w, const Rects& fresh) {
     s.not_before = std::max(s.not_before, s.scroll_by);
 }
 
-// A part of w may have been painted last: whether that, or what it is in, is whole again after scrolling.
+static void scrolled(Window* w, const Rects& fresh) {
+    if (!fresh.empty()) await_paint(w);
+}
+
+// A part of w may have been painted last: whether that, or what it is in, is whole again.
 void painted(Window* w) {
     for (; w && w != desktop(); w = w->parent()) {
         if (!w->paint_by) continue;
@@ -538,8 +542,9 @@ NTSYS(NtUserScrollWindowEx) {
     if (!really_visible(w)) return 1;
     // What was waiting to be painted moves along.
     if (!w->update.empty()) w->set_update(intersect(unite(w->update, offset(w->update, dx, dy)), cl));
-    Rects fresh = scroll_bits(w, dx, dy, area, clip);
-    if (fl & 1 /*SW_SCROLLCHILDREN*/) {
+    const bool children_too = fl & 1 /*SW_SCROLLCHILDREN*/;
+    Rects fresh = scroll_bits(w, dx, dy, area, clip, !children_too);
+    if (children_too) {
         std::vector<Window*> kids;
         for (Window* k = w->first_child(); k; k = k->next())
             if (!c.arg(3) || !intersect(k->rect(), area).empty()) kids.push_back(k);
@@ -581,7 +586,7 @@ NTSYS(NtUserScrollDC) {
     Rect cl = w->client();
     Rect area = c.arg(3) ? from_client(w, *gp<Rect>(c.arg(3))) : cl;
     Rect clip = c.arg(4) ? from_client(w, *gp<Rect>(c.arg(4))) : cl;
-    const Rects fresh = scroll_bits(w, mirrored(w) ? -dx : dx, dy, area, clip);
+    const Rects fresh = scroll_bits(w, mirrored(w) ? -dx : dx, dy, area, clip, d->clip_children);
     give_update(c.arg(5), c.arg(6), fresh, w);
     d->drew = false;
     scrolled(w, fresh);

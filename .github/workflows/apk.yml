@@ -78,18 +78,39 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: inputs.linux
         with:
-          name: kernel
+          name: kernel-arm64
           path: |
             build/android/pocketnt
             build/android/pntsetup
           retention-days: 3
           if-no-files-found: error
+      - name: Build the x64 kernel for Linux
+        if: inputs.linux
+        run: CPU=x64 ./scripts/build_kernel.sh
+      - uses: actions/upload-artifact@v6
+        if: inputs.linux
+        with:
+          name: kernel-x64
+          path: |
+            build/android-x64/pocketnt
+            build/android-x64/pntsetup
+          retention-days: 3
+          if-no-files-found: error
+      - uses: actions/download-artifact@v7
+        if: inputs.linux
+        with: {pattern: desktop-*, path: build, merge-multiple: true}
       - name: Pack it for Linux
         if: inputs.linux
-        run: ./scripts/pack_linux.sh
+        run: ./scripts/pack_linux.sh && ./scripts/pack_linux.sh x64
+      - uses: actions/upload-artifact@v6
+        if: inputs.linux
+        with:
+          name: PocketNT-linux-x64
+          path: build/PocketNT-*-linux-x64.tar.gz
+          if-no-files-found: error
       - uses: actions/upload-artifact@v6
         if: inputs.linux
         with:
           name: PocketNT-linux-arm64
-          path: build/PocketNT-linux-arm64.tar.gz
+          path: build/PocketNT-*-linux-arm64.tar.gz
           if-no-files-found: error

@@ -62,7 +62,8 @@ constexpr u32 WS_EX_DLGMODALFRAME = 0x1, WS_EX_TRANSPARENT = 0x20, WS_EX_TOPMOST
               WS_EX_NOPARENTNOTIFY = 0x4, WS_EX_COMPOSITED = 0x02000000;
 
 struct Window;
-void painted(Window* w);  // it or a part of it may be whole again after it has scrolled (paint.cpp)
+void await_paint(Window* w);  // it is about to paint: the screen waits for that, but not for long (paint.cpp)
+void painted(Window* w);      // it or a part of it may be whole again
 
 // All rectangles are in screen coordinates. A top-level window has a surface of its size
 // that it and its children draw on; the session host puts the surfaces on the screen.
@@ -103,6 +104,7 @@ struct Window {
     // Placement: where a minimized or maximized window goes back to.
     Rect normal;
     bool have_normal = false, was_maximized = false;
+    Rect snapped, before_snap;  // the half of the screen that it was dragged to, and where it was then
     bool maximized_bare = false;  // when it had no caption: it covers the taskbar
     // The size of the view that shows this window alone (view.cpp), 0 without one.
     i32 view_w = 0, view_h = 0;
@@ -123,7 +125,7 @@ struct Window {
     u8 alpha = 255;
     u32 colorkey = 0;
     bool own_picture = false;  // UpdateLayeredWindow gave all of it: what is painted into the window is not shown
-    // Scrolling (paint.cpp): until when, in now_ms(), it is to have painted what came free; 0: it has.
+    // Painting (paint.cpp): until when, in now_ms(), it is to be whole; 0: it is.
     u64 paint_by = 0;
     bool paints_late = false;  // it had not, the last time
     bool painting = false;     // between BeginPaint and EndPaint
@@ -150,7 +152,9 @@ struct Window {
     Window* prev() const;
     bool top_level() const;    // a child of the desktop
     Window* top();             // the top-level window this one is in
-    bool layer() const;        // a layered child of a window that has no bitmap of its own: it has its own picture
+    bool layer() const;        // a layered child with a bitmap, in a window that has none: it has its own picture
+    // WS_EX_NOREDIRECTIONBITMAP, without a caption of ours: where nothing is drawn it is transparent, all zeros.
+    bool no_bitmap() const { return (exstyle() & 0x200000) && (style() & WS_CAPTION) != WS_CAPTION; }
     Window* canvas();          // whose picture this one draws into: such a layer's, else the top-level window's
     std::u16string title() const { return str(text); }
 };
@@ -227,7 +231,7 @@ struct Msg {
     u32 time = 0;
     i32 x = 0, y = 0;
     bool raw = false;  // a mouse event whose window part (hit test) is still to be asked
-    bool still = false;  // the mouse has not moved, the windows have (look_under_mouse)
+    bool still = false;  // not the user has moved the mouse, but the windows under it (look_under_mouse) or a program (mouse_put)
 };
 
 struct Timer {
@@ -284,6 +288,8 @@ struct Queue {
     bool quit = false;
     char16_t accent = 0;  // a dead key that waits for its letter
     char16_t packet = 0;  // what the last VK_PACKET stands for
+    char16_t types[256] = {};  // what the last press of each key typed, 0: what the layout says
+    u32 layout = 0;  // KLID of the thread's keyboard layout; 0: the default
     i32 exit_code = 0;
     u32 wake = 0;  // QS_* bits not yet looked at
     u64 timers_seen = 0;  // when the program last looked; timers that ran out before are not news
@@ -303,6 +309,7 @@ struct Queue {
 Queue& queue_of(u32 tid);
 void queue_gone(u32 tid);  // answers those who wait for it, and forgets it
 Queue* find_queue(u32 tid);  // null when the thread has none
+void set_process_layout(u32 pid, u32 klid);  // KLID for every thread of a process
 
 // Sends a message and returns the window procedure's result. For a window of another
 // thread it waits for that thread, answering messages sent here meanwhile.
@@ -315,6 +322,8 @@ void send_notify(Window* w, u32 msg, u64 wp, u64 lp);  // does not wait
 // False, and nothing done, for a window of the caller's own thread.
 bool leave_to_thread(Call& c, Window* w, Sent::Kind kind, u32 what, u64 after = 0, const Rect& at = {});
 void send_callback(Call& c, Window* w, u32 msg, u64 wp, u64 lp, u64 callback, u64 data);  // SendMessageCallback
+// Every message says when it was made and where the mouse was then, also one that nobody posted: at a timer a tooltip asks for the place.
+Msg message_now(u64 hwnd, u32 msg, u64 wp = 0, u64 lp = 0);
 void post_message(Window* w, u32 msg, u64 wp, u64 lp);
 void post_thread_message(u32 tid, u32 msg, u64 wp, u64 lp);
 // Answers the messages other threads sent to this one; true if there was one of a program's.
@@ -470,6 +479,7 @@ struct Input {
     bool alt_alone = false;  // Alt went down and nothing else since
     bool win_alone = false;  // the same for the Windows key
     u8 eaten = 0;            // a hot key that is still down
+    u8 lang_pending = 0;     // 1 Alt+Shift or 2 Ctrl+Shift held, with nothing else pressed
     bool menu_ended = false; // EndMenu
     i32 touch_x = -1, touch_y = -1;  // what a finger that moves does at this place, as last found out:
     u32 touch = 0;                   // 1 scroll, 2 drag
@@ -491,6 +501,7 @@ Input& input_state();
 // Shift 1, Ctrl 2, Alt 4, and of key_modifiers() Windows 8.
 u32 key_modifiers();                // as it is now
 u32 key_modifiers(const u8* keys);  // as a thread sees it
+u32 thread_layout(u32 tid);        // effective KLID of the thread, including its default
 void set_key(u8* keys, u8 vk, bool down);
 void cursor_pos(i32& x, i32& y);
 void set_cursor_pos(i32 x, i32 y);
@@ -500,6 +511,7 @@ u64 mouse_keys();  // MK_* of the buttons and modifiers
 // What a mouse or keyboard did, for the programs that asked for it. True: the program in front wants no other messages of it.
 bool raw_move(i32 dx, i32 dy);
 bool raw_button(u32 flags, u32 data);  // RI_MOUSE_*
+bool raw_mouse_only();                 // the same answer for the mouse, without anything having happened
 bool raw_key(u8 vk, u32 scan, bool down);
 void raw_pad(int i, u32 seq);  // a game controller has another state (nt/pad.cpp)
 void raw_pad_came(int i, bool there);
@@ -578,12 +590,14 @@ struct Display {
     u32 mode_bits = 32;         // what it hears of the colors: they stay as they are
     i32 own_w = 0, own_h = 0;   // the size without it
     Rect dirty;
-    u64 not_before = 0;  // in now_ms(): a window has a new size or has scrolled, and is about to paint itself for it
-    u64 scroll_by = 0;   // the same for all that scrolled since the last picture: that comes then at the latest
+    u64 not_before = 0;  // in now_ms(): a window has a new size, has scrolled or paints, and is not whole until it has
+    u64 scroll_by = 0;   // the same for all that scrolled or paint since the last picture: that comes then at the latest
     ShmEvent ev;
     u64 background = 0, background_size = 0;  // the desktop's own pixels
     u32 views = 0;   // how many windows are in views of their own
     u64 front = 0;   // the one that has the input, 0: the desktop
+    u32 keyboard_notice = 0;  // KLID to show after a keyboard shortcut, under the user lock
+    bool only_keyboard = false;  // Ctrl+Shift found just one keyboard for this language
     std::atomic<u32> reading{0};  // a program looks at the screen's pixels
     std::atomic<u32> event_log{0};  // the event log service: 1 when a program wants it, 2 when it was started
     std::atomic<u32> workstation{0};  // the same for the one that knows the names of the computer and its workgroup
@@ -595,6 +609,7 @@ struct Display {
     std::atomic<u32> user_manager{0};  // 1 when that service starts, 2 while it is told who is logged on, then 0
     std::atomic<u32> services{0};  // Windows' services: 1 when a program wants them, 2 lsass runs, 3 all started
     std::atomic<u32> accounts{0};  // nt/accounts.cpp: kAccounts...
+    std::atomic<u32> logged_on{0};  // 1 when the service that knows the sessions has been told of the user
     std::atomic<u32> theme{0};     // the visual style: 1 wanted, 2 being loaded, 3 done
     std::atomic<u32> ending{0};    // the session: 1 shut down, 2 restart
     std::atomic<u32> networks{0};  // counts up when the phone has another network; a futex (nt/nsi.cpp)

@@ -13,6 +13,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <sched.h>
+#include <signal.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -70,17 +72,21 @@ std::atomic<u32> g_serial{0};
 std::mutex g_anonymous_mu;
 std::map<std::u16string, std::weak_ptr<PipeInstance>> g_anonymous;
 
+// Other names of the pipe of lsass, as the registry has them for the driver (Services\Npfs\Aliases).
+std::u16string folded(const std::u16string& name) {
+    std::u16string up = fold(name);
+    for (const char16_t* alias : {u"LSARPC", u"SAMR", u"NETLOGON"})
+        if (up == alias) up = u"LSASS";
+    return up;
+}
+
 std::string address_base(const std::u16string& name) {
     static const u64 session = [] {
         struct stat sb;
         return fstat(win32k::kSessionFd, &sb) == 0 ? static_cast<u64>(sb.st_ino) : static_cast<u64>(getpid());
     }();
-    std::u16string upper = fold(name);
-    // Other names of the pipe of lsass, as the registry has them for the driver (Services\Npfs\Aliases).
-    for (const char16_t* alias : {u"LSARPC", u"SAMR", u"NETLOGON"})
-        if (upper == alias) upper = u"LSASS";
     u64 h = 0xCBF29CE484222325;
-    for (char16_t ch : upper) h = (h ^ ch) * 0x100000001B3;
+    for (char16_t ch : folded(name)) h = (h ^ ch) * 0x100000001B3;
     char buf[80];
     std::snprintf(buf, sizeof buf, "pocketnt-pipe.%llx.%016llx.", static_cast<unsigned long long>(session),
                   static_cast<unsigned long long>(h));
@@ -119,36 +125,59 @@ struct PipeNames {
     u32 count = 0;
     struct Name {
         u16 length;
+        u16 top;  // one more than the highest number that an instance has had
         char16_t text[256];
+        std::u16string str() const { return std::u16string(text, length); }
     } names[512];
+
+    u32 find(const std::u16string& name) const {  // count if it is not there
+        const std::u16string up = folded(name);
+        u32 at = 0;
+        while (at < count && folded(names[at].str()) != up) ++at;
+        return at;
+    }
 };
 
-u32 instances(const std::u16string& name) {
+u32 instances(const std::u16string& name, u32 top) {
     const std::string base = address_base(name);
     u32 n = 0;
-    for (u32 i = 0, missing = 0; i < kMaxInstances && missing < 4; ++i) address_taken(base + std::to_string(i)) ? (++n, missing = 0) : ++missing;
+    for (u32 i = 0; i < top; ++i) n += address_taken(base + std::to_string(i));
     return n;
 }
 
-void remember_name(const std::u16string& name) {
+// How many numbers a client has to look at. The one that listens can be behind many that are free: they were of clients that have gone.
+u32 numbers(const std::u16string& name) {
+    PipeNames& all = win32k::shared_state<PipeNames>(win32k::SLOT_PIPES);
+    all.lock.lock();
+    const u32 at = all.find(name);
+    // The list has an end, so a pipe can be there without being in it. If there is room, it is one that is only being made.
+    const u32 top = at < all.count ? all.names[at].top : name.size() > 256 || all.count == std::size(all.names) ? kMaxInstances : 4;
+    all.lock.unlock();
+    return top;
+}
+
+void remember_name(const std::u16string& name, u32 number) {
     if (name.empty() || name.size() > 256) return;
     PipeNames& all = win32k::shared_state<PipeNames>(win32k::SLOT_PIPES);
-    const std::u16string up = fold(name);
     all.lock.lock();
-    const auto text = [&](u32 i) { return std::u16string(all.names[i].text, all.names[i].length); };
-    u32 at = 0;
-    while (at < all.count && (all.names[at].length != name.size() || fold(text(at)) != up)) ++at;
-    if (at < all.count && instances(name) > 1) {  // it stays as its first instance has it
-        all.lock.unlock();
-        return;
+    u32 at = all.find(name);
+    if (at < all.count) {
+        PipeNames::Name& n = all.names[at];
+        const u32 top = std::max<u32>(n.top, number + 1);
+        if (instances(name, top) > 1) {  // it stays as its first instance has it
+            n.top = static_cast<u16>(top);
+            all.lock.unlock();
+            return;
+        }
     }
     if (at == std::size(all.names)) {
         at = 0;
-        while (at < all.count && instances(text(at))) ++at;
+        while (at < all.count && instances(all.names[at].str(), all.names[at].top)) ++at;
     }
     if (at < std::size(all.names)) {
         std::memcpy(all.names[at].text, name.data(), name.size() * 2);
         all.names[at].length = static_cast<u16>(name.size());
+        all.names[at].top = static_cast<u16>(number + 1);
         all.count = std::max(all.count, at + 1);
     }
     all.lock.unlock();
@@ -202,6 +231,7 @@ bool own_address(PipeInstance& p, const std::u16string& name) {
         }
         p.marker = s;
         p.address = address;
+        remember_name(name, i);
         return true;
     }
     return false;
@@ -308,17 +338,31 @@ long next_message(int fd) {
 // length and then take what one more call gives for the whole. A Linux socket gets long data in pieces. So who writes some says so
 // here, and a reader that got less than it wants waits for the rest.
 
+//
+// It is the other way round for a read that waits already when somebody writes: it ends with what that one write brings, even if the
+// next one follows at once. Git reads a line that way, two bytes at a time, and lost the first byte of what came behind it. A socket
+// does not say where a write ends, so who waits says so here, too, and the first to write leaves its length there.
+
 struct PipeWrites {
     struct Slot {
         std::atomic<i32> pid;  // of the host; 0: free
         std::atomic<u64> pipe;
     } slot[256];
+    struct Waiting {  // all but the lock is under the lock
+        i32 pid;
+        u32 first;  // how much the first write brings, 0 before it
+        u64 pipe;
+    };
+    struct Bucket {
+        std::atomic<i32> lock;  // the host's id of the process that has it
+        Waiting reader[4];
+    } bucket[256];
 };
 constexpr u32 kOnePiece = 2048;  // Linux does not split what is this short
 
 PipeWrites& pipe_writes() { return win32k::shared_state<PipeWrites>(win32k::SLOT_PIPE_WRITES); }
 
-// A connection and its direction, the same number at both ends. 0 for an anonymous pipe.
+// A connection and its direction, the same number at both ends. 0 if it has no address.
 u64 direction_of(const File& f, bool writes) {
     sockaddr_un a;
     socklen_t n = sizeof a;
@@ -357,6 +401,84 @@ private:
     PipeWrites::Slot* mine_ = nullptr;
 };
 
+bool process_gone(i32 pid) { return ::kill(pid, 0) != 0 && errno == ESRCH; }
+
+// Held for a look and a call that does not wait. The innermost lock.
+class WaitingLock {
+public:
+    explicit WaitingLock(u64 pipe) : b_(pipe_writes().bucket[(pipe ^ pipe >> 17) % std::size(pipe_writes().bucket)]) {
+        for (u32 n = 1;; ++n) {
+            i32 owner = 0;
+            if (b_.lock.compare_exchange_weak(owner, getpid(), std::memory_order_acquire)) return;
+            if (n % 64 == 0) sched_yield();
+            if (n % 65536 == 0 && owner && process_gone(owner)) b_.lock.compare_exchange_strong(owner, 0);
+        }
+    }
+    ~WaitingLock() { b_.lock.store(0, std::memory_order_release); }
+    WaitingLock(const WaitingLock&) = delete;
+    WaitingLock& operator=(const WaitingLock&) = delete;
+    PipeWrites::Waiting* find(u64 pipe) {
+        for (auto& w : b_.reader)
+            if (w.pid && w.pipe == pipe) return &w;
+        return nullptr;
+    }
+    PipeWrites::Waiting* add(u64 pipe) {
+        if (auto* w = find(pipe); w && !process_gone(w->pid)) return nullptr;  // two that read at once: either may get it
+        for (auto& w : b_.reader)
+            if (!w.pid || w.pipe == pipe || process_gone(w.pid)) return w = {getpid(), 0, pipe}, &w;
+        return nullptr;
+    }
+
+private:
+    PipeWrites::Bucket& b_;
+};
+
+// A read from a pipe of bytes, which may have to wait.
+class WaitingRead {
+public:
+    explicit WaitingRead(const File& f) : pipe_(f.messages ? 0 : direction_of(f, false)) {}
+    ~WaitingRead() {
+        if (!mine_) return;
+        WaitingLock lk(pipe_);
+        mine_->pid = 0;
+    }
+    WaitingRead(const WaitingRead&) = delete;
+    WaitingRead& operator=(const WaitingRead&) = delete;
+
+    // As recv. len becomes less if the write that ended the wait is shorter.
+    ssize_t take(int fd, void* to, u32& len) {
+        if (!pipe_) return ::recv(fd, to, len, MSG_DONTWAIT);
+        WaitingLock lk(pipe_);
+        if (mine_ && mine_->first) len = std::min(len, mine_->first);
+        const ssize_t n = ::recv(fd, to, len, MSG_DONTWAIT);
+        const int error = errno;
+        if (n < 0 && error == EAGAIN) {
+            if (!mine_) mine_ = lk.add(pipe_);
+        } else if (mine_ && !(n < 0 && error == EINTR)) {
+            mine_->pid = 0;
+            mine_ = nullptr;
+        }
+        errno = error;
+        return n;
+    }
+
+private:
+    const u64 pipe_;
+    PipeWrites::Waiting* mine_ = nullptr;
+};
+
+// The first piece of a write, as send. Who waits for it learns how long all of it is.
+ssize_t begin_write(const File& f, const void* from, u32 len) {
+    const u64 pipe = f.messages ? 0 : direction_of(f, true);
+    if (!pipe) return ::send(f.fd, from, len, MSG_DONTWAIT | MSG_NOSIGNAL);
+    WaitingLock lk(pipe);
+    const ssize_t n = ::send(f.fd, from, len, MSG_DONTWAIT | MSG_NOSIGNAL);
+    const int error = errno;
+    if (auto* w = n > 0 ? lk.find(pipe) : nullptr; w && !w->first) w->first = len;
+    errno = error;
+    return n;
+}
+
 // Whether somebody is at it. Not for the network thread if it is this process: it would wait for itself.
 bool being_written(u64 pipe, bool sync) {
     for (auto& s : pipe_writes().slot)
@@ -383,7 +505,7 @@ void rest_of_write(File& f, u64 buf, u32 len, u64& got, bool sync) {
     }
 }
 
-bool read_once(File& f, u64 buf, u32 len, NTSTATUS& s, u64& info, bool sync) {
+bool read_once(File& f, u64 buf, u32 len, NTSTATUS& s, u64& info, bool sync, WaitingRead* waiting = nullptr) {
     std::lock_guard lk(f.mu);
     s = st::SUCCESS;
     if (!f.rest.empty()) {
@@ -413,7 +535,7 @@ bool read_once(File& f, u64 buf, u32 len, NTSTATUS& s, u64& info, bool sync) {
         return size != -1;
     }
     for (;;) {
-        ssize_t n = ::recv(f.fd, gp<void>(buf), len, MSG_DONTWAIT);
+        ssize_t n = waiting ? waiting->take(f.fd, gp<void>(buf), len) : ::recv(f.fd, gp<void>(buf), len, MSG_DONTWAIT);
         if (n < 0 && errno == EINTR) continue;
         if (n < 0 && errno == EAGAIN) return false;
         if (n <= 0) s = n < 0 && errno == EFAULT ? st::ACCESS_VIOLATION : PIPE_IS_BROKEN;
@@ -426,7 +548,7 @@ bool read_once(File& f, u64 buf, u32 len, NTSTATUS& s, u64& info, bool sync) {
 bool write_once(File& f, u64 buf, u32 len, u64& sent, NTSTATUS& s) {
     s = st::SUCCESS;
     while (sent < len) {
-        ssize_t n = ::send(f.fd, gp<void>(buf + sent), len - sent, MSG_DONTWAIT | MSG_NOSIGNAL);
+        ssize_t n = sent ? ::send(f.fd, gp<void>(buf + sent), len - sent, MSG_DONTWAIT | MSG_NOSIGNAL) : begin_write(f, gp<void>(buf), len);
         if (n < 0 && errno == EINTR) continue;
         if (n < 0 && errno == EAGAIN) return false;
         if (n < 0) return s = errno == EFAULT ? st::ACCESS_VIOLATION : errno == EMSGSIZE ? 0xC0000206u : PIPE_CLOSING, true;
@@ -452,9 +574,9 @@ std::vector<std::pair<std::u16string, u32>> pipe_list() {
     PipeNames& all = win32k::shared_state<PipeNames>(win32k::SLOT_PIPES);
     std::vector<std::pair<std::u16string, u32>> found;
     all.lock.lock();
-    for (u32 i = 0; i < all.count; ++i) found.push_back({std::u16string(all.names[i].text, all.names[i].length), 0});
+    for (u32 i = 0; i < all.count; ++i) found.push_back({all.names[i].str(), all.names[i].top});
     all.lock.unlock();
-    for (auto& [name, n] : found) n = instances(name);
+    for (auto& [name, n] : found) n = instances(name, n);
     std::erase_if(found, [](const auto& p) { return !p.second; });
     return found;
 }
@@ -481,8 +603,7 @@ NTSTATUS pipe_open(const std::u16string& name, u32 access, u32 options, std::sha
     }
     std::string base = address_base(name);
     bool any = false;
-    u32 missing = 0;
-    for (u32 i = 0; i < kMaxInstances && missing < 4; ++i) {
+    for (u32 i = 0, top = numbers(name); i < top; ++i) {
         std::string address = base + std::to_string(i);
         for (int type : {SOCK_STREAM, SOCK_SEQPACKET}) {
             int s = ::socket(AF_UNIX, type | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
@@ -498,8 +619,7 @@ NTSTATUS pipe_open(const std::u16string& name, u32 access, u32 options, std::sha
             }
             ::close(s);
         }
-        if (address_taken(address)) any = true, missing = 0;
-        else ++missing;
+        any = any || address_taken(address);
     }
     if (!any && upcase(name) == u"WKSSVC" && win32k::want_services()) {  // it starts when it is asked for
         static std::atomic<bool> gave_up{false};
@@ -540,6 +660,10 @@ NTSYS(NtCreateNamedPipeFile) {
         name = widen(buf);
         int sv[2];
         if (socketpair(AF_UNIX, (messages ? SOCK_SEQPACKET : SOCK_STREAM) | SOCK_CLOEXEC, 0, sv) != 0) return st::INSUFFICIENT_RESOURCES;
+        // An address that Linux chooses, by which both ends know the pipe (direction_of).
+        const sockaddr_un any{.sun_family = AF_UNIX};
+        ::bind(sv[0], reinterpret_cast<const sockaddr*>(&any), sizeof any.sun_family);
+        pipe_writes();
         fd = sv[0];
         inst->client_fd = sv[1];
         inst->state = PipeState::Connected;
@@ -550,7 +674,9 @@ NTSYS(NtCreateNamedPipeFile) {
         std::string base = address_base(name);
         bool only = c.arg32(5) == 2;  // FILE_CREATE: the first instance or none
         u32 limit = only ? 1 : std::min(inst->max_instances, kMaxInstances);
+        u32 number = 0;
         for (u32 i = 0; i < limit && inst->marker < 0; ++i) {
+            number = i;
             inst->address = base + std::to_string(i);
             inst->marker = bound_socket(SOCK_DGRAM, inst->address);
             if (inst->marker < 0 && errno != EADDRINUSE) return st::INSUFFICIENT_RESOURCES;
@@ -566,7 +692,7 @@ NTSYS(NtCreateNamedPipeFile) {
             inst->state = PipeState::Disconnected;
         }
         if (fd < 0) return st::INSUFFICIENT_RESOURCES;
-        remember_name(name);
+        remember_name(name, number);
         pipe_writes();  // made here, before anybody needs it under a lock
     }
     auto f = pipe_file(fd, name, c.arg32(6), messages);
@@ -588,13 +714,14 @@ NTSTATUS pipe_read(Call& c, const std::shared_ptr<File>& f, u64 buf, u32 len) {
     u64 info = 0;
     if (f->no_wait) return read_once(*f, buf, len, s, info, true) ? finish_now(c, f, s, info) : PIPE_EMPTY;
     if (f->synchronous()) {
-        while (!read_once(*f, buf, len, s, info, true)) wait_ready(f->fd, POLLIN);
+        WaitingRead waiting(*f);
+        while (!read_once(*f, buf, len, s, info, true, &waiting)) wait_ready(f->fd, POLLIN);
         return finish_now(c, f, s, info);
     }
-    return submit_io(c, f, POLLIN, [w = std::weak_ptr<File>(f), buf, len](NTSTATUS& rs, u64& ri, NTSTATUS end) {
+    return submit_io(c, f, POLLIN, [w = std::weak_ptr<File>(f), buf, len, waiting = std::make_shared<WaitingRead>(*f)](NTSTATUS& rs, u64& ri, NTSTATUS end) {
         auto file = w.lock();
         if (end || !file) return rs = end ? end : 0xC0000120, true;
-        return read_once(*file, buf, len, rs, ri, false);
+        return read_once(*file, buf, len, rs, ri, false, waiting.get());
     });
 }
 
@@ -760,12 +887,9 @@ NTSTATUS wait_for_instance(u64 in, u32 in_len) {
     std::string base = address_base(name);
     for (;;) {
         bool any = false;
-        for (u32 i = 0, missing = 0; i < kMaxInstances && missing < 4; ++i) {
+        for (u32 i = 0, top = numbers(name); i < top; ++i) {
             std::string address = base + std::to_string(i);
-            if (!address_taken(address)) {
-                ++missing;
-                continue;
-            }
+            if (!address_taken(address)) continue;
             any = true;
             // Not one with somebody at the door already; there is no asking, so the client tries.
             int s = bound_socket(SOCK_STREAM, address + "+");

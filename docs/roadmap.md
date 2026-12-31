@@ -1,6 +1,7 @@
 # Roadmap
 
-The aim: run real Windows software on Android, more of it with each version, and run it well.
+The aim: run real Windows software on Android, more of it with each version, and run it well. Computers with Linux and Macs come second, with
+the same kernel; they are in beta.
 
 Two decisions stand:
 
@@ -246,7 +247,7 @@ Larger pieces, which would hold up the fixes:
 - Nitro PDF ([#248](https://github.com/everettjf/PocketNT/issues/248)), and the [verification of developers](https://developer.android.com/developer-verification), which Android will ask for everywhere in 2027.
 
 Without a version yet: touches that reach programs as touches ([#698](https://github.com/everettjf/PocketNT/issues/698)), and several desktops ([#696](https://github.com/everettjf/PocketNT/issues/696)). Resource Monitor ([#126](https://github.com/everettjf/PocketNT/issues/126)) needs the kernel's trace events, which PocketNT does not have. USB devices, a camera ([#282](https://github.com/everettjf/PocketNT/issues/282)) and the phone's SD card are asked for as well. PocketNT on
-Linux computers ([#247](https://github.com/everettjf/PocketNT/issues/247)) is planned for 0.5.0.
+Linux computers ([#247](https://github.com/everettjf/PocketNT/issues/247)) and Macs came with 0.5.0, below.
 
 ## 0.3.0: Games (done)
 
@@ -271,59 +272,78 @@ a keyboard with all the keys of a PC, and the GPU in Task Manager.
 
 A small one: in 0.3.2 File Explorer did not open ([#691](https://github.com/everettjf/PocketNT/issues/691)).
 
-## 0.3.5: What 0.3.2 has left open
+## 0.5.1: Repairs (done)
 
-**Windows:** the panels of MetaTrader's Expert Advisors ([#605](https://github.com/everettjf/PocketNT/issues/605)).
+Most of it comes from contributors: 45 pull requests, among them Edge's menus, files that kept the end of an old text, File Explorer on
+Exynos phones, keyboards of several languages, and less memory for the desktop. Our own part is a fault in pipes that made `git clone` fail,
+and full-screen games with Direct3D 9. The [changelog](../CHANGELOG.md) has them all.
 
-**Programs**
+## 0.5.2: Direct3D 9 on the GPU, faster graphics, Huawei phones
 
-- Douyin and Soda Music ([#627](https://github.com/everettjf/PocketNT/issues/627)) on phones other than ours, Argus ([#533](https://github.com/everettjf/PocketNT/issues/533)), Steam's menus and the
-  border of its window ([#529](https://github.com/everettjf/PocketNT/issues/529)).
-- Two large pictures in an embedded browser, in 32-bit programs ([#610](https://github.com/everettjf/PocketNT/issues/610)); 32-bit programs that hang when they end ([#628](https://github.com/everettjf/PocketNT/issues/628)).
+In this order, so that what is finished can be released even if a later part takes longer.
+
+**1. Faults whose cause is known**
+
+- Huawei's Android ends the desktop with `setjmp checksum mismatch` ([#471](https://github.com/everettjf/PocketNT/issues/471), [#673](https://github.com/everettjf/PocketNT/issues/673)): the kernel gets a way of its own to go back to an
+  earlier place. Two people with such devices will try it.
+- `NtUserGetPointerDevices` is not answered, and programs that ask for touch devices, such as Unity games, may read from an empty address ([#488](https://github.com/everettjf/PocketNT/issues/488)).
+- An x64 program that starts .NET Framework itself says that it has to be installed again, as UltraViewer's setup does ([#654](https://github.com/everettjf/PocketNT/issues/654)).
+- Chinese with a keyboard with keys, on Huawei's own input method ([#678](https://github.com/everettjf/PocketNT/issues/678)).
+- The real size of the graphics card's memory on Linux ([#856](https://github.com/everettjf/PocketNT/issues/856)).
+
+**2. Small pull requests**
+
+- The screen: as many frames as it can show, not 60 only, and no black bar beside the camera ([#851](https://github.com/everettjf/PocketNT/pull/851)). What 120 frames a second cost in battery
+  and heat is measured first. A pointer that shows when a program is busy ([#854](https://github.com/everettjf/PocketNT/pull/854)).
+- Linux: fonts for Chinese, Japanese and Korean on Fedora ([#853](https://github.com/everettjf/PocketNT/pull/853)), more open files ([#855](https://github.com/everettjf/PocketNT/pull/855)), an icon in the tray ([#857](https://github.com/everettjf/PocketNT/pull/857)).
+
+**3. Graphics drivers**, one after the other, each measured on Mali and PowerVR before the next; Adreno is up to those who have one.
+
+- Compiled shaders that are kept ([#789](https://github.com/everettjf/PocketNT/pull/789)), commands in batches ([#790](https://github.com/everettjf/PocketNT/pull/790)), 64-bit drivers as ARM64EC code ([#791](https://github.com/everettjf/PocketNT/pull/791)), textures as ASTC ([#807](https://github.com/everettjf/PocketNT/pull/807)).
+- A driver of one's own, such as Turnip for Adreno ([#848](https://github.com/everettjf/PocketNT/pull/848)). A driver that crashes must not keep Windows from starting.
+- Vulkan for Windows programs in windows ([#849](https://github.com/everettjf/PocketNT/pull/849)), which Blender and several games wait for.
+
+**4. Direct3D 9 on the GPU.** The processor draws it now, which is right but far too slow for games: the demo of PES 2011 gets into the match at
+one frame in two seconds. The driver has to offer Windows' runtime the interface of Direct3D 9 beside that of 10 and 11. It is the largest part, and
+is worked on beside the others. If it is not ready when they are tested, it gets the next version to itself.
+
+**5. As far as time allows**
+
+- Child windows of Visual Basic 6 programs that end with "Out of memory" ([#598](https://github.com/everettjf/PocketNT/issues/598)); it does not happen with our own test, so a log is needed.
+- Games made with Unity whose menus have no text on some phones ([#800](https://github.com/everettjf/PocketNT/issues/800), [#688](https://github.com/everettjf/PocketNT/issues/688)).
+- TongdaXin, whose memory is damaged while it runs ([#736](https://github.com/everettjf/PocketNT/issues/736)).
+- Edge's sign-in with an account, which ends with 0x80070490 ([#681](https://github.com/everettjf/PocketNT/issues/681)).
+- Douyin and Soda Music ([#627](https://github.com/everettjf/PocketNT/issues/627)), Argus ([#533](https://github.com/everettjf/PocketNT/issues/533)), Steam's menus and the border of its window ([#529](https://github.com/everettjf/PocketNT/issues/529)), Blender 3.6 for x64 ([#695](https://github.com/everettjf/PocketNT/issues/695)).
+- The panels of MetaTrader's Expert Advisors ([#605](https://github.com/everettjf/PocketNT/issues/605)).
 - What packers find different from Windows ([#613](https://github.com/everettjf/PocketNT/issues/613), [#433](https://github.com/everettjf/PocketNT/issues/433)), as far as it is a plain fault of ours. Protections are not worked around.
-- Office's setup that ends with 30015-11 ([#634](https://github.com/everettjf/PocketNT/issues/634), [#637](https://github.com/everettjf/PocketNT/issues/637)): the same step that stops Paint, see below.
-- Pictures in the phone's camera folder that Paint.NET does not open ([#644](https://github.com/everettjf/PocketNT/issues/644)); Kontakt's window ([#645](https://github.com/everettjf/PocketNT/issues/645)).
-- PocketNT itself stopping while an old Vector Magic loads ([#636](https://github.com/everettjf/PocketNT/issues/636)). A fault that ends in the same way is fixed, a window put into itself;
-  whether it was this one, those who reported it have to say.
-- QQ's field for the password ([#626](https://github.com/everettjf/PocketNT/issues/626)) stays as it is: it belongs to a protection of Tencent's, which gets the keys and turns them down.
-  Signing in with the QR code works.
 
-- Blender 3.6 for x64, which ends while it starts ([#695](https://github.com/everettjf/PocketNT/issues/695)).
+**Waiting for a log or for hardware:** clicks that come several times ([#625](https://github.com/everettjf/PocketNT/issues/625)), what a closed game leaves behind on Mali ([#510](https://github.com/everettjf/PocketNT/issues/510)), names that are not found on a Huawei tablet ([#581](https://github.com/everettjf/PocketNT/issues/581)), Paint.NET and the phone's
+camera folder ([#644](https://github.com/everettjf/PocketNT/issues/644)), Kontakt's window ([#645](https://github.com/everettjf/PocketNT/issues/645)), CD and DVD drives on USB ([#124](https://github.com/everettjf/PocketNT/issues/124)).
 
-**Desktop:** *This PC* on it ([#699](https://github.com/everettjf/PocketNT/issues/699)).
+**To decide:** Microsoft Paint ([#617](https://github.com/everettjf/PocketNT/issues/617)) and Office's setup ([#302](https://github.com/everettjf/PocketNT/issues/302)) both end in Windows' licensing for Store programs (C0020036), whose
+service does not run here. Windows leaves that step out by itself where `clipc.dll` is missing. Whether PocketNT leaves the file out is open, and it has
+not been tried; until then both wait. Office 2016 from an .msi package may need another service, so this may not help there.
 
-**Input:** clicks of a mouse or touchpad that come several times ([#625](https://github.com/everettjf/PocketNT/issues/625)). They come once on our phones, with a simulated USB mouse and with
-the touchpad on the screen; the log now says which event of Android brought each click, and we need one from a phone where it happens.
+**Not in 0.5.2,** though several people ask for them: USB devices for Windows programs ([#453](https://github.com/everettjf/PocketNT/issues/453)), network drives ([#446](https://github.com/everettjf/PocketNT/issues/446)), a virtual
+stick ([#737](https://github.com/everettjf/PocketNT/issues/737)), a counter of frames ([#738](https://github.com/everettjf/PocketNT/issues/738)), Direct3D 12, the camera ([#282](https://github.com/everettjf/PocketNT/issues/282)), and on Linux programs in windows of their own ([#859](https://github.com/everettjf/PocketNT/issues/859)).
 
-**Graphics:** what a closed game leaves behind on Mali ([#510](https://github.com/everettjf/PocketNT/issues/510)).
+**Done when** parts 1 to 3 are fixed or have a reason in their issue, all tests pass on both phones, nothing on Android is slower than in 0.5.1, and an
+installation from nothing works.
 
-**Network and files:** a hotspot that drops while PocketNT 0.3 runs ([#641](https://github.com/everettjf/PocketNT/issues/641)); names that are not found on a Huawei tablet
-([#581](https://github.com/everettjf/PocketNT/issues/581)); a USB drive that Android has mounted as a drive of Windows ([#453](https://github.com/everettjf/PocketNT/issues/453)).
-
-**Microsoft Paint** ([#617](https://github.com/everettjf/PocketNT/issues/617)). It is a packaged program that Windows' own deployment service has to register. That service now checks and stages
-a package; it still has to finish, and the program has to start with the package's identity. If this takes longer than all the rest, it moves on.
-
-**To decide:** registering a package ends in Windows' licensing for Store programs (C0020036), whose service does not run here. Windows leaves that
-step out by itself where `clipc.dll` is missing. Whether PocketNT leaves the file out is open, and it has not been tried; until then Paint and the
-end of Office's setup ([#634](https://github.com/everettjf/PocketNT/issues/634), [#637](https://github.com/everettjf/PocketNT/issues/637)) wait.
-Office 2016 from an .msi package ([#302](https://github.com/everettjf/PocketNT/issues/302)) ends with the same code when it hands over its licences; that may be another service, so leaving the file
-out may not help there.
-
-**To be tried by those who have the hardware:** CD and DVD drives on USB ([#124](https://github.com/everettjf/PocketNT/issues/124)).
-
-**Done when** each point is fixed or has a reason in its issue, all tests pass on both phones, and an installation from nothing works.
-
-## 0.5.0: Computers
+## 0.5.0: Computers (done, in beta)
 
 The same kernel on computers with Linux ([#247](https://github.com/everettjf/PocketNT/issues/247)) and on Macs with an Apple chip. The phone versions go on meanwhile.
 
-- **The command line** for [ARM64 Linux](linux.md) and for the [Mac](macos.md) is written and tested, and in the source. There are no downloads of it yet.
-- **The Windows desktop in a window on the Mac** is written and tested, too: a guided installation, input methods, the clipboard, the Mac's keys. Windows' own
-  programs and most of the [list](programs.md) were tried there. Before it is a download it needs Apple's notarization, and tests of sleeping and waking.
-- **x64 Linux**, first the command line.
-- **The desktop on Linux**, sound, and the GPU: on Linux through its Vulkan driver, on the Mac through Metal.
+What was finished for a 0.3.5 is in it, too. Linux and the Mac stay in beta until more computers than ours have
+run it.
 
-## 0.3.x: More games
+- **The command line** for [Linux](linux.md), on ARM64 and x64, and for the [Mac](macos.md).
+- **The Windows desktop in a window** on both: a guided installation, input methods, the clipboard, full screen, sound. Windows' own programs and
+  most of the [list](programs.md) were tried on the Mac.
+- **The GPU**: on Linux through its Vulkan driver, on the Mac through Metal. On Linux it has been tried with Mesa's software driver only; what
+  drivers of AMD, Intel and NVIDIA do, those who have them will have to tell.
+
+## 0.5.x: More games
 
 
 1. A list of ten free games, for ARM64 and x64, each measured, so that progress can be seen. Unity games are among them, since they run
@@ -386,7 +406,7 @@ Apart from what the next versions are about:
 - Edge's own PDF viewer stays empty ([#112](https://github.com/everettjf/PocketNT/issues/112)): its process asks for 64 GB of addresses in one
   piece, and an Android process has 512 GB in all, which are divided already. Another PDF program works.
 - Programs cannot share textures with each other that they draw with Direct3D 11 on the GPU. Inside one program it works.
-- A 32-bit program that ends one of its own threads by force while that computes (`TerminateThread`) can hang when it ends: the translator's lock stays taken.
+- On GPUs without `VK_EXT_vertex_attribute_divisor`, an indirect draw takes new per-instance data for every instance, whatever step the program asked for.
 - The 32-bit Firefox ends now and then in its first start, about once in ten times in our tests. It starts the next time.
 - The only devices are the computer, its processors, the display adapter, the disk, the network, the sound and game controllers: programs that look for USB
   devices or printers find none.

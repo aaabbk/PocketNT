@@ -280,9 +280,11 @@ Window* Window::top() {
 }
 
 // Since Windows 11 24H2 the desktop is made of such layers: the icons are one, and programs with moving wallpapers put theirs below.
+// A child that has no bitmap either is none: it shows its visuals only, as the ones do that Edge has in its menus.
 bool Window::layer() const {
+    constexpr u32 kLayered = 0x80000 /*WS_EX_LAYERED*/, kNoBitmap = 0x200000 /*WS_EX_NOREDIRECTIONBITMAP*/;
     const Window* p = parent();
-    return p && p->top_level() && (exstyle() & 0x80000 /*WS_EX_LAYERED*/) && (p->exstyle() & 0x200000 /*WS_EX_NOREDIRECTIONBITMAP*/);
+    return p && p->top_level() && (exstyle() & (kLayered | kNoBitmap)) == kLayered && (p->exstyle() & kNoBitmap);
 }
 
 Window* Window::canvas() {
@@ -349,9 +351,9 @@ Rect default_client_rect(Window* w, const Rect& r) {
     c.left += b; c.right -= b; c.bottom -= b; c.top += b;
     if ((s & WS_CAPTION) == WS_CAPTION) c.top += dp(23);
     if (!w->child() && w->f<u64>(wnd::spmenu)) c.top += menu_bar_height(w);
-    // Bits 2 and 4 of the state, a scroll bar down and one across, stay unset: with them uxtheme draws the bars, and does not
-    // learn of a new position. All are drawn here (paint_frame).
     if (s & (WS_VSCROLL | WS_HSCROLL)) scroll_share(w, false);
+    // Where there is a visual style, the common controls take the mouse on the bars, and need to know which there are.
+    w->f<u8>(wnd::state) = static_cast<u8>((w->f<u8>(wnd::state) & ~6) | (s & WS_VSCROLL ? 2 : 0) | (s & WS_HSCROLL ? 4 : 0));
     if (s & WS_VSCROLL) {  // on the left where WS_EX_LEFTSCROLLBAR or the layout says so, if not both; r may be mirrored already
         const bool turned = w->child() && w->parent() && w->parent() != state().desktop && mirrored(w->parent());
         if (bar_on_left(w) != turned) c.left += dp(17);
@@ -446,10 +448,14 @@ void ensure_surface(Window* t) {
     cy = std::min(cy, 8192);
     if (t->surf && t->surf_w == cx && t->surf_h == cy) return;
     auto* n = gp<u32>(shm_alloc(u64(cx) * u64(cy) * 4));
+    // New memory is zeros already, and takes no room until somebody reads or writes it: nor does an old picture without anything on it.
+    const u32 undrawn = t->no_bitmap() || t->layer() ? 0 : t->blank_until == 1 ? 0x00FFFFFF : kUndrawn;
+    const bool drawn = t->surf && (undrawn || !shm_untouched(t->surf, u64(t->surf_w) * t->surf_h * 4));
     for (i32 y = 0; y < cy; ++y) {
-        i32 keep = t->surf && y < t->surf_h ? std::min(cx, t->surf_w) : 0;
-        if (keep) std::memcpy(n + size_t(y) * cx, t->surf + size_t(y) * t->surf_w, size_t(keep) * 4);
-        for (i32 x = keep; x < cx; ++x) n[size_t(y) * cx + x] = t->layer() ? 0 : t->blank_until == 1 ? 0x00FFFFFF : kUndrawn;
+        const i32 keep = drawn && y < t->surf_h ? std::min(cx, t->surf_w) : 0;
+        u32* row = n + size_t(y) * cx;
+        if (keep) std::memcpy(row, t->surf + size_t(y) * t->surf_w, size_t(keep) * 4);
+        if (undrawn) std::fill(row + keep, row + cx, undrawn);
     }
     if (t->surf) shm_free(reinterpret_cast<u64>(t->surf));
     t->surf = n;
@@ -630,9 +636,9 @@ NTSYS(NtUserCreateWindowEx) {
     if (!w->child()) raise_window(w);
     if (!title.text.empty()) set_window_text(w, title.text);
 
-    // Default position and size. With CW_USEDEFAULT for x, y is a ShowWindow command.
+    // Default position and size, for overlapped windows: pop-ups and children get 0. With CW_USEDEFAULT for x, y is a ShowWindow command.
     u32 show_cmd = 5;
-    if (!w->child()) {
+    if (!(style & (WS_POPUP | WS_CHILD))) {
         if (x == CW_USEDEFAULT) {
             if (y != CW_USEDEFAULT && y) show_cmd = static_cast<u32>(y);
             // Each a little further down, as long as a window of the default size ends above the taskbar.
@@ -1015,6 +1021,14 @@ void thread_gone(u32 tid) {
     }
 }
 
+// A window is shown and comes to the front, unless another program came there meanwhile: w has been in front, and its thread is yet to hear that it
+// no longer is; or w is the shell's desktop, which can take longer to start than a program. It took the keyboard from that.
+static void activate_shown(Call& c, Window* w) {
+    const Queue* front = find_queue(foreground_thread());
+    if (front && front->pid != w->pid && (queue_of(w->tid).active == w->hwnd || w == state().shell)) return;
+    activate(&c, w);
+}
+
 bool set_window_pos(Call& c, Window* w, u64 hafter, i32 x, i32 y, i32 cx, i32 cy, u32 flags) {
     if (!w || w == state().desktop || w->dead) return false;
     if ((flags & SWP_ASYNCWINDOWPOS) && leave_to_thread(c, w, Sent::Place, flags, hafter, Rect{x, y, x + cx, y + cy})) return true;
@@ -1110,7 +1124,7 @@ bool set_window_pos(Call& c, Window* w, u64 hafter, i32 x, i32 y, i32 cx, i32 cy
     u32 done = flags | (moved ? 0 : 2u) | (sized ? 0 : 1u) | (client_sized ? 0 : 0x800u) | (client_moved ? 0 : 0x1000u);
     wp = WindowPos{h, hafter, x, y, cx, cy, done, 0};
     if (top && !(flags & 0x10 /*SWP_NOACTIVATE*/) && now_visible && !(flags & 0x4) && can_activate(w)) {
-        activate(&c, w);
+        activate_shown(c, w);
         if (w->dead) return false;
     }
     if (w->child() && !(flags & 0x10)) {  // how MDI learns which of its windows is the active one
@@ -1119,7 +1133,9 @@ bool set_window_pos(Call& c, Window* w, u64 hafter, i32 x, i32 y, i32 cx, i32 cy
     }
     if (now_visible && !(flags & 0x2000 /*SWP_DEFERERASE*/)) erase_now(c, w);
     if (w->dead) return false;
-    send_struct(c, w, 0x47 /*WM_WINDOWPOSCHANGED*/, 0, wp);
+    // Not if all is as it was: AnyDesk's window sets its size again each time that it is told.
+    if (moved || sized || frame || reordered || (flags & 0xC0 /*SWP_SHOWWINDOW, SWP_HIDEWINDOW*/))
+        send_struct(c, w, 0x47 /*WM_WINDOWPOSCHANGED*/, 0, wp);
     if (w->dead) return false;
     if (top && was_visible && !now_visible && queue_of(w->tid).active == h) activate_next(&c, w);
     return !w->dead;
@@ -1248,7 +1264,7 @@ bool show_window(Call& c, Window* w, u32 cmd) {
     if (minimize && cmd != 7) {
         if (queue_of(w->tid).active == w->hwnd) activate_next(&c, w);
     } else if (cmd != 0 && !(flags & 0x10)) {
-        activate(&c, w);
+        activate_shown(c, w);
     }
     return was;
 }
@@ -1467,7 +1483,7 @@ static u64 set_window_long(Call& c, Window* w, i32 index, u64 v, bool ptr, bool 
         send_struct(c, w, 0x7D, u64(-20), ss);
         break;
     }
-    case -2: break;  // the common controls set it with every message; nothing here depends on it
+    case -2: old = w->f<u64>(wnd::theme); w->f<u64>(wnd::theme) = v; break;  // without it uxtheme starts anew with every message
     case -21: old = w->f<u64>(wnd::dwUserData); w->f<u64>(wnd::dwUserData) = v; break;
     default:
         if (index >= 0 && index + (ptr ? 8 : 4) <= w->cls->cbwnd) {

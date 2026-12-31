@@ -121,6 +121,14 @@ Queue& queue_of(u32 tid) {
     return *q;
 }
 
+void set_process_layout(u32 pid, u32 klid) {
+    for (auto& [tid, q] : queues().by_tid)
+        if (q->pid == pid && q->layout != klid) {
+            q->layout = klid;
+            q->accent = 0;
+        }
+}
+
 std::vector<u32> gui_processes() {
     std::vector<u32> out;
     for (auto& [tid, q] : queues().by_tid)
@@ -587,19 +595,23 @@ void send_callback(Call& c, Window* w, u32 msg, u64 wp, u64 lp, u64 callback, u6
     q->notify(QS_SENDMESSAGE);
 }
 
-static void post(Queue& q, Msg m) {
-    m.time = static_cast<u32>(now_ms());
+Msg message_now(u64 hwnd, u32 msg, u64 wp, u64 lp) {
+    Msg m{hwnd, msg, wp, lp, static_cast<u32>(now_ms())};
     cursor_pos(m.x, m.y);
+    return m;
+}
+
+static void post(Queue& q, const Msg& m) {
     q.posted.push_back(m);
     q.notify(QS_POSTMESSAGE | QS_ALLPOSTMESSAGE);
 }
 
 void post_message(Window* w, u32 msg, u64 wp, u64 lp) {
-    if (w && w->tid) post(queue_of(w->tid), Msg{w->hwnd, msg, wp, lp});
+    if (w && w->tid) post(queue_of(w->tid), message_now(w->hwnd, msg, wp, lp));
 }
 
 void post_thread_message(u32 tid, u32 msg, u64 wp, u64 lp) {
-    if (Queue* q = find_queue(tid)) post(*q, Msg{0, msg, wp, lp});
+    if (Queue* q = find_queue(tid)) post(*q, message_now(0, msg, wp, lp));
 }
 
 // ---- input --------------------------------------------------------------------------------
@@ -766,6 +778,9 @@ bool take_input(Call& c, Queue& q, u64 hwnd, u32 lo, u32 hi, bool remove, Msg& m
         if (m.message >= 0x100 && m.message <= 0x101 && static_cast<u16>(m.wParam) == 0xE7 /*VK_PACKET*/) {
             q.packet = static_cast<char16_t>(m.wParam >> 16);  // for TranslateMessage; the program sees the key alone
             m.wParam = 0xE7;
+        } else if (m.message == 0x100 || m.message == 0x104) {
+            q.types[m.wParam & 0xFF] = static_cast<char16_t>(m.wParam >> 16);  // the same (key)
+            m.wParam &= 0xFFFF;
         }
         const bool key = m.message >= 0x100 && m.message <= 0x105 && !(m.message & 2);
         const bool mouse = in_range(m.message, m.message, 0x200, 0x20E) || in_range(m.message, m.message, 0xA0, 0xAD);
@@ -795,6 +810,8 @@ bool take_input(Call& c, Queue& q, u64 hwnd, u32 lo, u32 hi, bool remove, Msg& m
             q.input.erase(q.input.begin() + static_cast<ptrdiff_t>(i));
             if (m.message >= 0x100 && m.message <= 0x105 && !(m.message & 2)) {
                 u8 vk = static_cast<u8>(m.wParam);
+                // WM_KEYDOWN carries VK_SHIFT for both sides. GetKeyState must reflect the scan code of this message.
+                if (vk == 0x10) vk = ((m.lParam >> 16) & 0xFF) == 0x36 ? 0xA1 : 0xA0;
                 if ((vk == 0x11 || vk == 0x12) && (m.lParam & (1 << 24))) vk = vk == 0x11 ? 0xA3 : 0xA5;
                 set_key(q.keys, vk, !(m.message & 1));
             }
@@ -836,7 +853,7 @@ bool next_message(Call& c, Queue& q, u64 hwnd, u32 lo, u32 hi, bool remove, Msg&
         return true;
     }
     if (q.quit) {
-        m = Msg{0, WM_QUIT, static_cast<u64>(static_cast<i64>(q.exit_code)), 0, static_cast<u32>(now_ms())};
+        m = message_now(0, WM_QUIT, static_cast<u64>(static_cast<i64>(q.exit_code)));
         if (remove) q.quit = false;
         return true;
     }
@@ -844,7 +861,7 @@ bool next_message(Call& c, Queue& q, u64 hwnd, u32 lo, u32 hi, bool remove, Msg&
     receive_sent(c, q);
     if (q.paint_pending && in_range(lo, hi, WM_PAINT, WM_PAINT)) {
         if (Window* w = window_to_paint(c, q.tid)) {
-            Msg pm{w->hwnd, WM_PAINT, 0, 0, static_cast<u32>(now_ms())};
+            const Msg pm = message_now(w->hwnd, WM_PAINT);
             if (filter_ok(pm, hwnd, lo, hi)) {
                 if (remove) w->internal_paint = false;  // told once
                 m = pm;
@@ -868,14 +885,14 @@ bool next_message(Call& c, Queue& q, u64 hwnd, u32 lo, u32 hi, bool remove, Msg&
     }
     for (auto& tm : q.timers) {
         if (tm.due > t) continue;
-        Msg tmsg{tm.hwnd, tm.system ? WM_SYSTIMER : WM_TIMER, tm.id, tm.proc, static_cast<u32>(t)};
+        const Msg tmsg = message_now(tm.hwnd, tm.system ? WM_SYSTIMER : WM_TIMER, tm.id, tm.proc);
         if (!filter_ok(tmsg, hwnd, lo, hi)) continue;
         m = tmsg;
         if (remove) tm.due = t + std::max<u32>(tm.elapse, 10);
         return true;
     }
     for (auto it = q.idle.begin(); it != q.idle.end(); ++it) {  // tell_when_idle
-        Msg im{*it, 0x60, 0, 0, static_cast<u32>(t)};
+        const Msg im = message_now(*it, 0x60);
         if (!filter_ok(im, hwnd, lo, hi)) continue;
         m = im;
         if (remove) q.idle.erase(it);
