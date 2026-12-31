@@ -6,8 +6,8 @@ license terms apply to it.
 
 ## One version, one kind of file
 
-PocketNT is made for **Windows 11 Pro 26H2, build 26300.10251**, the version Microsoft offers now, and tested as a whole with it.
-Other versions are not supported.
+PocketNT downloads **Windows 11 Pro 26H2, build 26300.10251** and is tested as a whole with it.
+There is also one [local-only Simplified Chinese image](#installing-build-2630010253-from-a-local-file).
 
 PocketNT 0.1.0 to 0.1.2 installed 24H2. A Windows that is installed stays what it is when PocketNT is updated, but nothing is
 tested with 24H2 any more. To move to 26H2, use *Install Windows again*. Your files stay, installed
@@ -38,10 +38,18 @@ Creation Tool downloads the same files when it makes installation media.
 | Korean | [6.38 GB](http://dl.delivery.mp.microsoft.com/filestreamingservice/files/9c068c8a-3956-42f8-a3cd-fdcab3b80e42/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_ko-kr.esd) | `23a47a31e87698c77409a1d4f1fa5d564be7099dc898ad6e6e3cd630301ae62c` |
 | Chinese (Traditional) | [6.56 GB](http://dl.delivery.mp.microsoft.com/filestreamingservice/files/b5ffe614-0f60-46e5-9374-e6ebfe4873c2/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_zh-tw.esd) | `982b22a43059c6800b8026e8b1ca1942b3a97663843d2fab0ee23151b690e757` |
 
-The app takes these files only, and checks every byte before it installs: the server's connection is not encrypted.
-ISO files are not supported.
+The app checks every byte before it installs: the server's connection is not encrypted. The same check applies to files you
+choose yourself. Only the ESDs listed here are accepted, not ISO files.
 
 Should Microsoft take the files away one day, the app still takes them from somebody who kept them. A check once a week tells the project when that happens.
+
+### Installing build 26300.10253 from a local file
+
+Under *I have the ESD file*, tap *Choose file* and confirm **26H2 (26300.10253), 简体中文**. Setup selects Windows 11 Pro
+for Arm (index 2). *Download from Microsoft* and *Copy link* still refer to build 26300.10251. The app does not cache or delete your file.
+
+- File: `26300.10253.261210-2009.26H2_GE_RELEASE_SVC_IM_CLIENTMULTI_A64FRE_ZH-CN.esd` (5,842,843,118 bytes)
+- SHA-256: `6e951a3afa31bf0c573f7564001806e93011fe4fd067e38aa493f259e6cfbe53`
 
 ### Where the addresses come from
 

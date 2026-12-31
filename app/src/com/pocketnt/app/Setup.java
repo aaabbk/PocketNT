@@ -68,7 +68,7 @@ final class Setup {
     private final SharedPreferences prefs;
 
     private Page page;
-    private WindowsImage image;
+    private WindowsImage image;  // always the download, even when a different build was picked
     private ScrollView scroll;
     private String problem;            // why the work stopped, for the page with the file
     private boolean problemIsSpace;
@@ -175,7 +175,8 @@ final class Setup {
         note.setPadding(0, dp(4), 0, dp(16));
         col.addView(note);
         Button next = mainButton(R.string.next, v -> {
-            prefs.edit().putString("windows language", image.language).apply();
+            // Remember an interrupted first setup, but not over the language of a working installation.
+            if (back == null) prefs.edit().putString("windows language", image.language).apply();
             show(Page.AGREE);
         });
         if (back == null) row(col, next, button(R.string.help, v -> Help.show(activity)));
@@ -241,7 +242,7 @@ final class Setup {
         long part = here != null ? 0 : image.part(activity);
         if (here != null) {
             option(string(R.string.get_here), string(R.string.get_here_about, WindowsImage.FOLDER, gb(image.size)),
-                    mainButton(R.string.get_here_button, v -> begin(here, true)));
+                    mainButton(R.string.get_here_button, v -> begin(here, null)));
         } else if (part > 0) {
             option(string(R.string.get_download), string(R.string.get_part_about, gb(part), gb(image.size)),
                     mainButton(R.string.get_part_button, v -> askForData()));
@@ -359,14 +360,14 @@ final class Setup {
         ConnectivityManager net = activity.getSystemService(ConnectivityManager.class);
         metered = false;
         if (net.getActiveNetwork() == null || !net.isActiveNetworkMetered()) {
-            begin(null, true);
+            begin(null, null);
             return;
         }
         new AlertDialog.Builder(activity).setTitle(string(R.string.metered_title))
                 .setMessage(string(R.string.metered_about, gb(image.size - image.part(activity))))
                 .setPositiveButton(R.string.metered_button, (d, w) -> {
                     metered = true;
-                    begin(null, true);
+                    begin(null, null);
                 }).setNegativeButton(R.string.cancel, null).show();
     }
 
@@ -388,21 +389,19 @@ final class Setup {
     void picked(Uri file) {
         if (working || page != Page.GET) return;
         long size = WindowsImage.sizeOf(activity, file);
-        WindowsImage is = WindowsImage.ofSize(size);
+        WindowsEsd is = WindowsImage.ofSize(size);
         if (is == null) {
             fail(size < 0 ? string(R.string.error_open) : string(R.string.error_other_file, WindowsImage.VERSION), false);
             return;
         }
         if (is == image) {
-            begin(file, false);
+            begin(file, is);
             return;
         }
         new AlertDialog.Builder(activity).setTitle(string(R.string.other_file_title, is))
                 .setMessage(string(R.string.other_file_about, image, is))
-                .setPositiveButton(R.string.install, (d, w) -> {
-                    image = is;
-                    begin(file, false);
-                }).setNegativeButton(R.string.cancel, null).show();
+                .setPositiveButton(R.string.install, (d, w) -> begin(file, is))
+                .setNegativeButton(R.string.cancel, null).show();
     }
 
     private void stop() {
@@ -450,17 +449,18 @@ final class Setup {
 
     private volatile boolean downloading;
 
-    /** Installs from this file, or from Microsoft's if it is null. `ours` is a file of the app's own. */
-    private void begin(Uri file, boolean ours) {
+    /** A null file starts a download. A null picked means the file is the app's own. */
+    private void begin(Uri file, WindowsEsd picked) {
+        WindowsImage offered = image;
+        boolean ours = picked == null;
+        WindowsEsd from = ours ? offered : picked;
         long need = ROOT + (file != null ? 0 : image.size - Math.min(image.size, image.part(activity)));
         if (need > free()) {
             fail(string(R.string.error_space, gb(need), gb(free())), true);
             return;
         }
-        prefs.edit().putString("windows language", image.language).apply();
         activity.askForNotifications();
         kept = null;
-        WindowsImage from = image;
         Flow way = new Flow();
         way.paid = metered;
         flow = way;
@@ -469,7 +469,7 @@ final class Setup {
             Uri f = file;
             if (f == null) {
                 downloading = true;
-                f = from.download(activity, way, (at, of, waiting) -> {
+                f = offered.download(activity, way, (at, of, waiting) -> {
                     way.at(at);
                     return progress(0, at, of, waiting);
                 });
@@ -484,7 +484,7 @@ final class Setup {
             }
             if (file == null) WindowsImage.publish(activity, f);
             install(f, edition(f));
-            prefs.edit().putString("windows version", from.version).apply();
+            prefs.edit().putString("windows version", from.version).putString("windows language", from.language).apply();
             if (ours) kept = f;
         });
     }

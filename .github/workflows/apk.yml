@@ -1,0 +1,95 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      linux:
+        description: Also publish the inputs of the Linux and Windows test jobs
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NDK_VERSION: 29.0.14206865
+      BUILD_TOOLS: 36.0.0
+      PLATFORM: android-36
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install build tools and Zig for the Windows shell and drivers
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq ninja-build zip unzip
+          python3 -m pip install --target "$RUNNER_TEMP/zig" --only-binary=:all: ziglang==0.17.0.post0
+          echo "$RUNNER_TEMP/zig/ziglang" >> "$GITHUB_PATH"
+
+      - name: Select Android SDK and NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;$NDK_VERSION" "build-tools;$BUILD_TOOLS" "platforms;$PLATFORM"
+          # build_apk.sh picks the newest installed versions. Hide any runner previews.
+          sdk="$RUNNER_TEMP/pocketnt-sdk"
+          mkdir -p "$sdk/build-tools" "$sdk/platforms"
+          ln -s "$ANDROID_HOME/build-tools/$BUILD_TOOLS" "$sdk/build-tools/$BUILD_TOOLS"
+          ln -s "$ANDROID_HOME/platforms/$PLATFORM" "$sdk/platforms/$PLATFORM"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+
+      - name: Build and sign the debug APK
+        env:
+          POCKETNT_KEYSTORE: ${{ runner.temp }}/pocketnt-debug.keystore
+        run: |
+          zig version
+          keytool -genkeypair -keystore "$POCKETNT_KEYSTORE" -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Android Debug"
+          ./scripts/build_apk.sh
+
+      - name: Verify signature and required APK contents
+        run: |
+          apk=build-apk/PocketNT.apk
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --verbose "$apk"
+          unzip -tqq "$apk"
+          for entry in classes.dex lib/arm64-v8a/lib{pocketnt,pntgpu,pntsound,pntsetup}.so \
+                       assets/pntshell.exe assets/pnt{d3d,audio,sxs,ui,gl}{,64,32}.dll; do
+            unzip -Z1 "$apk" "$entry" >/dev/null
+          done
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: PocketNT-debug
+          path: build-apk/PocketNT.apk
+          if-no-files-found: error
+
+      # Only the full Build workflow needs these artifacts. Never download Windows here.
+      - uses: actions/upload-artifact@v6
+        if: inputs.linux
+        with:
+          name: kernel
+          path: |
+            build/android/pocketnt
+            build/android/pntsetup
+          retention-days: 3
+          if-no-files-found: error
+      - name: Pack it for Linux
+        if: inputs.linux
+        run: ./scripts/pack_linux.sh
+      - uses: actions/upload-artifact@v6
+        if: inputs.linux
+        with:
+          name: PocketNT-linux-arm64
+          path: build/PocketNT-linux-arm64.tar.gz
+          if-no-files-found: error

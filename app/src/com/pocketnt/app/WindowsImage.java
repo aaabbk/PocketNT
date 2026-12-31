@@ -15,21 +15,18 @@ import android.system.Os;
 import android.system.OsConstants;
 import android.util.Log;
 
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Locale;
 
 /**
- * The Windows images PocketNT is made for. They are on Microsoft's servers, in one file for each language. The app
+ * The Windows images PocketNT can download. They are on Microsoft's servers, in one file for each language. The app
  * keeps its copy in the phone's Download/PocketNT, where the user sees it and where it outlives the app.
  */
-final class WindowsImage {
+final class WindowsImage extends WindowsEsd {
     static final String VERSION = "26H2", EDITION = "Professional";
     static final String FOLDER = Environment.DIRECTORY_DOWNLOADS + "/PocketNT";
     private static final String SERVER = "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/",
@@ -77,30 +74,26 @@ final class WindowsImage {
                     "982b22a43059c6800b8026e8b1ca1942b3a97663843d2fab0ee23151b690e757", null),
     };
 
-    final String version;   // as Microsoft calls it
-    final String language;  // of Android's locales that prefer it; zh is Simplified Chinese
-    final String name;      // of the language, in the language itself
+    // Only for Choose file: no download address, cache entry or 32-bit add-on from the other Chinese build.
+    private static final WindowsEsd LOCAL_ZH = new WindowsEsd("26H2 (26300.10253)", "zh", "简体中文", 5842843118L,
+            "6e951a3afa31bf0c573f7564001806e93011fe4fd067e38aa493f259e6cfbe53");
+
     final String url;
-    final long size;
     final String x86;       // the number `pntsetup add ... x86` has for its 32-bit part; null where every Windows was installed with that
-    private final String stem, sha256;
+    private final String stem;
 
     private WindowsImage(String version, String build, String language, String name, String file, String id, String culture, long size,
                          String sha256, String x86) {
-        this.version = version;
-        this.language = language;
-        this.name = name;
+        super(version, language, name, size, sha256);
         this.url = SERVER + id + "/" + build + culture + ".esd";
-        this.size = size;
         this.stem = "Windows11-" + version + "-Arm64-" + file;
-        this.sha256 = sha256;
         this.x86 = x86;
     }
 
     /** The one with this many bytes, which differ for all of them; null for a file that is none of them. */
-    static WindowsImage ofSize(long size) {
+    static WindowsEsd ofSize(long size) {
         for (WindowsImage i : ALL) if (i.size == size) return i;
-        return null;
+        return LOCAL_ZH.size == size ? LOCAL_ZH : null;
     }
 
     /** The one in this language, or else the English one. */
@@ -114,17 +107,11 @@ final class WindowsImage {
         return of(Language.script(l).equals("Hant") ? "zh-Hant" : l.getLanguage());
     }
 
-    /** For the user: "26H2, English". */
-    @Override public String toString() {
-        return version + ", " + name;
-    }
-
     // ---- The copy on the phone ----
 
     /** The whole file, null if it is not there. */
     Uri here(Context ctx) {
-        Uri u = find(ctx, false);
-        return u != null && sizeOf(ctx, u) == size ? u : null;
+        return find(ctx, false);
     }
 
     /** How much of an unfinished download there is. */
@@ -158,7 +145,9 @@ final class WindowsImage {
         try (Cursor c = ctx.getContentResolver().query(all, new String[] {MediaStore.MediaColumns._ID}, query, null)) {
             while (c != null && c.moveToNext()) {
                 Uri u = ContentUris.withAppendedId(all, c.getLong(0));
-                if (sizeOf(ctx, u) >= 0) return u;
+                long bytes = sizeOf(ctx, u);
+                // Another build may have been saved under a similar name. Never use or delete it as ours.
+                if (pending ? bytes >= 0 : bytes == size) return u;
             }
         }
         return null;
@@ -180,14 +169,6 @@ final class WindowsImage {
     }
 
     static final class NoConnection extends IOException {
-    }
-
-    static final class Damaged extends IOException {
-    }
-
-    interface Progress {
-        /** False ends the work. */
-        boolean at(long done, long total, boolean waiting);
     }
 
     /** For so long without anything new it tries again by itself. */
@@ -304,30 +285,6 @@ final class WindowsImage {
             new java.io.DataInputStream(in).readFully(b);
         }
         return b;
-    }
-
-    /** The connection is not encrypted, and a file from elsewhere can be anything: only these very bytes will do. */
-    void check(Context ctx, Uri file, Progress progress) throws IOException, InterruptedException {
-        MessageDigest d;
-        try {
-            d = MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException e) {
-            throw new IOException(e);
-        }
-        try (ParcelFileDescriptor f = ctx.getContentResolver().openFileDescriptor(file, "r")) {
-            if (f == null) throw new IOException();
-            FileInputStream in = new FileInputStream(f.getFileDescriptor());
-            byte[] b = new byte[1 << 20];
-            long at = 0;
-            for (int n; (n = in.read(b)) > 0; ) {
-                d.update(b, 0, n);
-                at += n;
-                if (!progress.at(at, size, false)) throw new InterruptedException();
-            }
-        }
-        StringBuilder hex = new StringBuilder();
-        for (byte x : d.digest()) hex.append(String.format("%02x", x));
-        if (!hex.toString().equals(sha256)) throw new Damaged();
     }
 
     /** From here on it is a file like any other in the folder. */
