@@ -19,7 +19,7 @@ jobs:
     env:
       NDK_VERSION: 29.0.14206865
       BUILD_TOOLS: 36.0.0
-      PLATFORM: android-36
+      PLATFORM: android-37.0  # Android 17 pointer and keyboard capture APIs
     steps:
       - uses: actions/checkout@v6
         with:
