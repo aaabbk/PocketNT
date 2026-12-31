@@ -61,7 +61,13 @@ cp "$OUT/base.apk" "$OUT/unsigned.apk"
 (cd "$OUT/apk" && zip -q -X -r "$OUT/unsigned.apk" lib assets)
 
 "$BT/zipalign" -f -p 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
+if [[ "${POCKETNT_UNSIGNED:-}" == 1 ]]; then
+  # CI signs on a separate runner, without a checkout or build tools from this job.
+  echo "[apk] $OUT/aligned.apk (unsigned)"
+  exit 0
+fi
 KS="${POCKETNT_KEYSTORE:-$HOME/.android/debug.keystore}"
-"$BT/apksigner" sign --ks "$KS" --ks-pass "pass:${POCKETNT_KS_PASS:-android}" \
+export POCKETNT_KS_PASS="${POCKETNT_KS_PASS:-android}"
+"$BT/apksigner" sign --ks "$KS" --ks-pass env:POCKETNT_KS_PASS \
   --out "$OUT/PocketNT.apk" "$OUT/aligned.apk"
 echo "[apk] $OUT/PocketNT.apk"

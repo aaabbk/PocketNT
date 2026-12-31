@@ -12,13 +12,15 @@ on:
 permissions:
   contents: read
 
+env:
+  BUILD_TOOLS: 36.0.0
+
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       NDK_VERSION: 29.0.14206865
-      BUILD_TOOLS: 36.0.0
       PLATFORM: android-37.0  # Android 17 pointer and keyboard capture APIs
     steps:
       - uses: actions/checkout@v6
@@ -49,29 +51,21 @@ jobs:
           echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
 
-      - name: Build and sign the debug APK
+      - name: Build the release APK without signing credentials
         env:
-          POCKETNT_KEYSTORE: ${{ runner.temp }}/pocketnt-debug.keystore
+          POCKETNT_RELEASE: '1'
+          POCKETNT_UNSIGNED: '1'
         run: |
           zig version
-          keytool -genkeypair -keystore "$POCKETNT_KEYSTORE" -storepass android -keypass android \
-            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Android Debug"
           ./scripts/build_apk.sh
-
-      - name: Verify signature and required APK contents
-        run: |
-          apk=build-apk/PocketNT.apk
-          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --verbose "$apk"
-          unzip -tqq "$apk"
-          for entry in classes.dex lib/arm64-v8a/lib{pocketnt,pntgpu,pntsound,pntsetup}.so \
-                       assets/pntshell.exe assets/pnt{d3d,audio,sxs,ui,gl}{,64,32}.dll; do
-            unzip -Z1 "$apk" "$entry" >/dev/null
-          done
+          python3 scripts/check_apk.py build-apk/aligned.apk
 
       - uses: actions/upload-artifact@v6
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         with:
-          name: PocketNT-debug
-          path: build-apk/PocketNT.apk
+          name: unsigned-for-signing
+          path: build-apk/aligned.apk
+          retention-days: 1
           if-no-files-found: error
 
       # Only the full Build workflow needs these artifacts. Never download Windows here.
@@ -113,4 +107,54 @@ jobs:
         with:
           name: PocketNT-linux-arm64
           path: build/PocketNT-*-linux-arm64.tar.gz
+          if-no-files-found: error
+
+  # Only main can use this environment. Do not check out or execute project code here.
+  sign:
+    needs: build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: android-signing
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: unsigned-for-signing
+          path: input
+      - name: Check the release package
+        run: |
+          bt="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
+          if [[ ! -x "$bt/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;$BUILD_TOOLS"
+          fi
+          "$bt/aapt" dump badging input/aligned.apk > badging.txt
+          grep "^package: name='com.pocketnt.app' " badging.txt
+          if grep -q '^application-debuggable' badging.txt; then exit 1; fi
+      - name: Sign with the persistent PocketNT key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.POCKETNT_KEYSTORE_BASE64 }}
+          POCKETNT_KS_PASS: ${{ secrets.POCKETNT_KS_PASS }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?Missing POCKETNT_KEYSTORE_BASE64}" "${POCKETNT_KS_PASS:?Missing POCKETNT_KS_PASS}"
+          ks=$(mktemp "$RUNNER_TEMP/pocketnt.XXXXXXXX")
+          trap 'rm -f -- "$ks"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$ks"
+          unset KEYSTORE_BASE64
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign --ks "$ks" --ks-key-alias pocketnt \
+            --ks-pass env:POCKETNT_KS_PASS --out PocketNT.apk input/aligned.apk
+      - name: Verify the signature and pinned certificate
+        env:
+          CERT_SHA256: 4f8489a6c34c47f4dc8497ac87d03b726515296f42d761de4dbe86ba3a524bb8
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --verbose --print-certs PocketNT.apk | tee verification.txt
+          grep -Fx 'Number of signers: 1' verification.txt
+          grep -Fx "Signer #1 certificate SHA-256 digest: $CERT_SHA256" verification.txt
+          unzip -tqq PocketNT.apk
+          sha256sum PocketNT.apk
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: PocketNT-signed
+          path: PocketNT.apk
           if-no-files-found: error
