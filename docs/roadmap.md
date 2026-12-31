@@ -286,7 +286,8 @@ In this order, so that what is finished can be released even if a later part tak
 
 - Huawei's Android ends the desktop with `setjmp checksum mismatch` ([#471](https://github.com/everettjf/PocketNT/issues/471), [#673](https://github.com/everettjf/PocketNT/issues/673)): the kernel gets a way of its own to go back to an
   earlier place. Two people with such devices will try it.
-- The graphics process reads from an empty address in `before_draw()` and ends, and the game with it ([#404](https://github.com/everettjf/PocketNT/issues/404), with a backtrace).
+- A Mali driver crashes while it compiles a shader of a game, and the graphics process and the game end with it
+  ([#404](https://github.com/everettjf/PocketNT/issues/404)): the report should name the shader, and the game go on without it.
 - `NtUserGetPointerDevices` is not answered, and programs that ask for touch devices, such as Unity games, may read from an empty address ([#488](https://github.com/everettjf/PocketNT/issues/488)).
 - An x64 program that starts .NET Framework itself says that it has to be installed again, as UltraViewer's setup does ([#654](https://github.com/everettjf/PocketNT/issues/654)).
 - Chinese with a keyboard with keys, on Huawei's own input method ([#678](https://github.com/everettjf/PocketNT/issues/678)).
