@@ -286,6 +286,7 @@ In this order, so that what is finished can be released even if a later part tak
 
 - Huawei's Android ends the desktop with `setjmp checksum mismatch` ([#471](https://github.com/everettjf/PocketNT/issues/471), [#673](https://github.com/everettjf/PocketNT/issues/673)): the kernel gets a way of its own to go back to an
   earlier place. Two people with such devices will try it.
+- The graphics process reads from an empty address in `before_draw()` and ends, and the game with it ([#404](https://github.com/everettjf/PocketNT/issues/404), with a backtrace).
 - `NtUserGetPointerDevices` is not answered, and programs that ask for touch devices, such as Unity games, may read from an empty address ([#488](https://github.com/everettjf/PocketNT/issues/488)).
 - An x64 program that starts .NET Framework itself says that it has to be installed again, as UltraViewer's setup does ([#654](https://github.com/everettjf/PocketNT/issues/654)).
 - Chinese with a keyboard with keys, on Huawei's own input method ([#678](https://github.com/everettjf/PocketNT/issues/678)).
@@ -309,16 +310,15 @@ is worked on beside the others. If it is not ready when they are tested, it gets
 
 **5. As far as time allows**
 
-- Child windows of Visual Basic 6 programs that end with "Out of memory" ([#598](https://github.com/everettjf/PocketNT/issues/598)); it does not happen with our own test, so a log is needed.
-- Games made with Unity whose menus have no text on some phones ([#800](https://github.com/everettjf/PocketNT/issues/800), [#688](https://github.com/everettjf/PocketNT/issues/688)).
 - TongdaXin, whose memory is damaged while it runs ([#736](https://github.com/everettjf/PocketNT/issues/736)).
 - Edge's sign-in with an account, which ends with 0x80070490 ([#681](https://github.com/everettjf/PocketNT/issues/681)).
 - Douyin and Soda Music ([#627](https://github.com/everettjf/PocketNT/issues/627)), Argus ([#533](https://github.com/everettjf/PocketNT/issues/533)), Steam's menus and the border of its window ([#529](https://github.com/everettjf/PocketNT/issues/529)), Blender 3.6 for x64 ([#695](https://github.com/everettjf/PocketNT/issues/695)).
 - The panels of MetaTrader's Expert Advisors ([#605](https://github.com/everettjf/PocketNT/issues/605)).
 - What packers find different from Windows ([#613](https://github.com/everettjf/PocketNT/issues/613), [#433](https://github.com/everettjf/PocketNT/issues/433)), as far as it is a plain fault of ours. Protections are not worked around.
+- Pictures in the phone's camera folder that Paint.NET does not open ([#644](https://github.com/everettjf/PocketNT/issues/644)).
 
-**Waiting for a log or for hardware:** clicks that come several times ([#625](https://github.com/everettjf/PocketNT/issues/625)), what a closed game leaves behind on Mali ([#510](https://github.com/everettjf/PocketNT/issues/510)), names that are not found on a Huawei tablet ([#581](https://github.com/everettjf/PocketNT/issues/581)), Paint.NET and the phone's
-camera folder ([#644](https://github.com/everettjf/PocketNT/issues/644)), Kontakt's window ([#645](https://github.com/everettjf/PocketNT/issues/645)), CD and DVD drives on USB ([#124](https://github.com/everettjf/PocketNT/issues/124)).
+**Waiting for a log:** reports that cannot be followed without one are closed with the label [needs info](https://github.com/everettjf/PocketNT/issues?q=is%3Aissue+label%3A%22needs+info%22+is%3Aclosed),
+and are opened again when it comes. For hardware: CD and DVD drives on USB ([#124](https://github.com/everettjf/PocketNT/issues/124)).
 
 **To decide:** Microsoft Paint ([#617](https://github.com/everettjf/PocketNT/issues/617)) and Office's setup ([#302](https://github.com/everettjf/PocketNT/issues/302)) both end in Windows' licensing for Store programs (C0020036), whose
 service does not run here. Windows leaves that step out by itself where `clipc.dll` is missing. Whether PocketNT leaves the file out is open, and it has
