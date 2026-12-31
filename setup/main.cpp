@@ -3,6 +3,7 @@
 //
 //   pntsetup list IMAGE                                  the editions, one a line, separated by tabs
 //   pntsetup install IMAGE EDITION OUT [--edge]          makes the root in the directory OUT
+//   pntsetup add IMAGE EDITION OUT netfx3 ROOT           stages the missing CLR 2 and .NET 3.5 dependencies
 //   pntsetup verify IMAGE EDITION DIR                    compares files below DIR with those of the image
 //
 // IMAGE may be "-": the file that is open as the standard input. While it works, install writes lines
@@ -174,6 +175,46 @@ void choose_x86(Entry& root, const Node& image, const std::string& lang) {
     common_controls(root, image, lang, "x86", "Windows/SysWOW64");
 }
 
+// The CLR 2 loader needs VC80, and the 3.5 compiler needs VC90. Neither lives in the Framework directories.
+// Keep the original manifests and DLLs together. PocketNT indexes shared assemblies by processor_name_token_version_language
+// (driver/sxs/cache.cpp), without Windows' trailing hash. On Windows on Arm these particular arm64_* assemblies contain
+// x64 code for Framework64, not ARM64 code. Do not apply that mapping to unrelated assemblies.
+bool netfx3(Entry& root, const Node& image, const std::string& cpu) {
+    const Node* store = at(image, "Windows/WinSxS");
+    const Node* manifests = store ? store->child("Manifests") : nullptr;
+    if (!manifests || !at(image, "Windows/assembly/GAC_MSIL/System.Core/3.5.0.0__b77a5c561934e089/System.Core.dll") ||
+        !at(image, "Windows/assembly/GAC_MSIL/System.ServiceModel/3.0.0.0__b77a5c561934e089/System.ServiceModel.dll") ||
+        !at(image, "Windows/Microsoft.NET/Framework/v2.0.50727/ilasm.exe")) return false;
+    Entry selected;
+    for (const std::string& arch : {std::string("x86"), cpu}) {
+        const std::string net = arch == "x86" ? "Windows/Microsoft.NET/Framework/" : "Windows/Microsoft.NET/Framework64/";
+        if (!at(image, net + "v2.0.50727/mscorwks.dll") || !at(image, net + "v3.5/csc.exe")) return false;
+        for (const std::string crt : {"80", "90"}) {
+            const std::string prefix = arch + "_microsoft.vc" + crt + ".crt_1fc8b3b9a1e18e3b_";
+            bool found = false;
+            for (const auto& dir : store->children) {
+                std::string name = lower(dir->name);
+                if (!name.starts_with(prefix) || !dir->directory()) continue;
+                const size_t suffix = name.find("_none_", prefix.size());
+                const Node* manifest = manifests->child(name + ".manifest");
+                if (suffix == name.npos || !manifest || !dir->child("msvcr" + crt + ".dll") || !dir->child("msvcp" + crt + ".dll") ||
+                    !dir->child("msvcm" + crt + ".dll")) continue;
+                name.resize(suffix + 5);
+                if (arch == "arm64") name.replace(0, arch.size(), "amd64");
+                for (const std::string stem : {"msvcr", "msvcp", "msvcm"}) {
+                    const std::string file = stem + crt + ".dll";
+                    selected.child(name).child(file).put(*dir->child(file));
+                }
+                selected.child("Manifests").child(name + ".manifest").put(*manifest);
+                found = true;
+            }
+            if (!found) return false;
+        }
+    }
+    root.path("Windows/WinSxS").below.merge(selected.below);
+    return true;
+}
+
 Entry choose(const Node& image, const std::string& lang, const std::string& cpu, bool edge) {
     Entry root;
     const Node* system = at(image, "Windows/System32");
@@ -192,6 +233,7 @@ Entry choose(const Node& image, const std::string& lang, const std::string& cpu,
 
     common_controls(root, image, lang, cpu, "Windows/System32");
     choose_x86(root, image, lang);
+    netfx3(root, image, cpu);  // not all editions have the optional .NET 3.5 payload
     // WPF looks for the lists of fonts that make up its own here on every 64-bit Windows.
     if (const Node* wpf = at(image, "Windows/Microsoft.NET/FrameworkArm64/v4.0.30319/WPF"))
         for (auto& f : wpf->children)
@@ -330,6 +372,17 @@ void add_names(Sha1Sum& sum, const Entry& e, const std::string& path) {
 void add(const Wim& wim, const char* index, const std::string& out, const std::string& part, const std::string& base) {
     const Wim::Edition& e = edition(wim, index);
     const std::unique_ptr<Node> image = wim.tree(e.index);
+    if (part == "netfx3") {
+        Entry root;
+        if (!netfx3(root, *image, e.architecture == 9 ? "amd64" : "arm64")) fail("This image has no complete .NET Framework 3.5 payload.");
+        for (const char* path : {"Windows/System32/ntdll.dll", "Windows/Microsoft.NET/Framework/v2.0.50727/mscorwks.dll",
+                                 "Windows/Microsoft.NET/Framework64/v2.0.50727/mscorwks.dll"}) {
+            const Node* same = at(*image, path);
+            if (base.empty() || !same || !whole(base + "/" + path, wim.size_of(same->hash), same->hash))
+                fail("Select the original ESD for this Windows installation (%s).", path);
+        }
+        return unpack(root, wim, out);
+    }
     if (part == "x86") {
         Entry root;
         choose_x86(root, *image, e.language.empty() ? "en-US" : e.language);
@@ -428,7 +481,7 @@ void verify(const Wim& wim, const char* index, const std::string& dir) {
 int run(int argc, char** argv) {
     const std::string what = argc > 1 ? argv[1] : "";
     if (!((what == "list" && argc == 3) || (what == "add" && (argc == 6 || argc == 7)) || ((what == "install" || what == "verify") && argc >= 5))) {
-        std::fprintf(stderr, "usage: pntsetup list IMAGE\n       pntsetup install IMAGE EDITION OUT [--edge]\n       pntsetup add IMAGE EDITION OUT x86|PART [ROOT]\n"
+        std::fprintf(stderr, "usage: pntsetup list IMAGE\n       pntsetup install IMAGE EDITION OUT [--edge]\n       pntsetup add IMAGE EDITION OUT x86|netfx3|PART [ROOT]\n"
                              "       pntsetup verify IMAGE EDITION DIR\n");
         return 2;
     }

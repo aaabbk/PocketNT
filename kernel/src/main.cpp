@@ -223,6 +223,18 @@ int main(int argc, char** argv) {
         spec.cwd = g_config.cwd;
     }
 
+    // appwiz launches OptionalFeatures.exe. Its CBS server is absent in a PocketNT root, so offer the shell's
+    // limited, explicitly labelled alternative on images with the legacy CLR. Leave servicing-capable roots alone.
+    const auto image = upcase(spec.image);
+    if ((image == u"C:\\WINDOWS\\SYSTEM32\\OPTIONALFEATURES.EXE" || image == u"C:\\WINDOWS\\SYSWOW64\\OPTIONALFEATURES.EXE") &&
+        spec.cmdline.find_first_of(u" \t") > spec.cmdline.find_last_not_of(u" \t") &&
+        access((root + "/Windows/servicing/TrustedInstaller.exe").c_str(), F_OK) != 0 &&
+        access((root + "/Windows/Microsoft.NET/Framework/v2.0.50727/mscorwks.dll").c_str(), R_OK) == 0 &&
+        access((root + "/Windows/System32/pntshell.exe").c_str(), R_OK) == 0) {
+        spec.image = u"C:\\Windows\\System32\\pntshell.exe";
+        spec.cmdline = command_line({spec.image, u"features"});
+    }
+
     // The system account, with the privileges a service starts with (all but a few).
     if (as_system) set_process_token(system_token_state());
     AddressSpace::get().init();

@@ -289,6 +289,9 @@
     <string name="add32_failed">32 位程序所需的文件没有添加成功：%1$s</string>
     <string name="add32_working">已完成 %1$d%%。</string>
     <string name="add32_stop">停止</string>
+    <string name="netfx3_image">请选择安装此 Windows 时使用的原始 ESD。文件必须与支持的镜像完全一致。</string>
+    <string name="netfx3_check">正在 Windows 中验证 .NET Framework 3.5，可能需要几分钟。</string>
+    <string name="netfx3_failure">无法补装 .NET Framework 3.5 的依赖：%1$s</string>
     <string name="add32_again">当前的 Windows 不是 PocketNT 现在安装的版本。请用“重新安装 Windows”换成能运行 32 位程序的版本。</string>
     <string name="display_res_label">渲染分辨率：%1$d × %2$d</string>
     <string name="display_res_native">原生</string>

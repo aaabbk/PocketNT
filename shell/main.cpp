@@ -344,6 +344,9 @@ static void CALLBACK space_icons(HWND progman, UINT, UINT_PTR timer, DWORD) {
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR line, int) {
     if (!wcscmp(line, L"logon")) return log_user_on();
     if (!wcscmp(line, L"present")) return present_user();
+    if (!wcscmp(line, L"features")) return native::features();
+    if (!wcscmp(line, L"netfx3-test")) return native::test_netfx3(true);
+    if (!wcscmp(line, L"netfx3-check")) return native::test_netfx3(false);
     if (!wcscmp(line, L"native")) return native::run(true);
     if (!wcscmp(line, L"programs")) return programs::list_for_android();
     if (!wcscmp(line, L"end") || !wcscmp(line, L"restart")) return WaitForSingleObject(ui::end_session(*line == L'r'), INFINITE) == WAIT_OBJECT_0 ? 0 : 1;

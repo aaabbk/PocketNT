@@ -40,22 +40,27 @@ class WindowsEsd {
 
     /** The connection is not encrypted, and a file from elsewhere can be anything: only these very bytes will do. */
     final void check(Context ctx, Uri file, Progress progress) throws IOException, InterruptedException {
+        try (ParcelFileDescriptor f = ctx.getContentResolver().openFileDescriptor(file, "r")) {
+            if (f == null) throw new IOException();
+            check(f, progress);
+        }
+    }
+
+    /** Keep the descriptor open when passing this same file to pntsetup, which uses positional reads. */
+    final void check(ParcelFileDescriptor f, Progress progress) throws IOException, InterruptedException {
         MessageDigest d;
         try {
             d = MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException e) {
             throw new IOException(e);
         }
-        try (ParcelFileDescriptor f = ctx.getContentResolver().openFileDescriptor(file, "r")) {
-            if (f == null) throw new IOException();
-            FileInputStream in = new FileInputStream(f.getFileDescriptor());
-            byte[] b = new byte[1 << 20];
-            long at = 0;
-            for (int n; (n = in.read(b)) > 0; ) {
-                d.update(b, 0, n);
-                at += n;
-                if (!progress.at(at, size, false)) throw new InterruptedException();
-            }
+        FileInputStream in = new FileInputStream(f.getFileDescriptor());
+        byte[] b = new byte[1 << 20];
+        long at = 0;
+        for (int n; (n = in.read(b)) > 0; ) {
+            d.update(b, 0, n);
+            at += n;
+            if (!progress.at(at, size, false)) throw new InterruptedException();
         }
         StringBuilder hex = new StringBuilder();
         for (byte x : d.digest()) hex.append(String.format("%02x", x));

@@ -8,6 +8,8 @@
 // .NET programs start several times as fast when their libraries have been compiled ahead of time. Windows does that
 // itself after it was installed, with ngen; here the shell sees to it, once, behind everything else.
 namespace native {
+int features();                  // the Windows Features subset PocketNT can provide without CBS
+int test_netfx3(bool show);      // actually compile and run against CLR 2, System.ServiceModel 3.0 and System.Core 3.5
 void start();         // on a thread of its own, some time after the desktop came
 int run(bool all);    // now; `all`: also what is already done
 }

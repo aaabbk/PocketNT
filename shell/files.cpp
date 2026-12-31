@@ -338,7 +338,7 @@ int settings(const wchar_t *uri) {
     static const struct { const wchar_t *page, *file, *args; } kPages[] = {
         {L"display", L"", nullptr}, {L"screenrotation", L"", nullptr}, {L"nightlight", L"", nullptr},
         {L"personalization", nullptr, nullptr}, {L"themes", nullptr, nullptr},  // the picture of the desktop
-        {L"appsfeatures", L"control.exe", L"appwiz.cpl"}, {L"optionalfeatures", L"control.exe", L"appwiz.cpl"},
+        {L"appsfeatures", L"control.exe", L"appwiz.cpl"}, {L"optionalfeatures", L"OptionalFeatures.exe", L""},
         {L"network", L"control.exe", L"ncpa.cpl"}, {L"sound", L"control.exe", L"mmsys.cpl"}, {L"apps-volume", L"control.exe", L"mmsys.cpl"},
         {L"dateandtime", L"control.exe", L"timedate.cpl"}, {L"region", L"control.exe", L"intl.cpl"},
         {L"mouse", L"control.exe", L"main.cpl"}, {L"about", L"control.exe", L"sysdm.cpl"}, {L"power", L"control.exe", L"powercfg.cpl"},

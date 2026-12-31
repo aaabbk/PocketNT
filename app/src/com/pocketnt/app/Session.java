@@ -598,6 +598,10 @@ final class Session implements Link.Listener {
                 if (front != null) front.menuAsked();
                 return;
             }
+            if (verb.equals("netfx3")) {
+                if (front != null) NetFx3.choose(front);
+                return;
+            }
             if (verb.equals("taskbar")) {
                 try {
                     menuButton = Integer.parseInt(what.trim());

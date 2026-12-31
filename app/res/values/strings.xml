@@ -308,6 +308,9 @@
     <string name="add32_failed">The part for 32-bit programs was not added: %1$s</string>
     <string name="add32_working">%1$d %% is done.</string>
     <string name="add32_stop">Stop</string>
+    <string name="netfx3_image">Select the same Windows ESD used for this installation. The file must match a supported image exactly.</string>
+    <string name="netfx3_check">Testing .NET Framework 3.5 inside Windows. This can take a few minutes.</string>
+    <string name="netfx3_failure">Could not add the .NET Framework 3.5 dependencies: %1$s</string>
     <string name="add32_again">This Windows is not of the version that PocketNT now installs. Use \"Install Windows again\" to get one that runs 32-bit programs.</string>
     <string name="display_res_label">Render resolution: %1$d × %2$d</string>
     <string name="display_res_native">Native</string>

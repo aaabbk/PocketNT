@@ -271,6 +271,17 @@ static NTSTATUS parse_headers(int fd, const u8* hdr, ssize_t n, ImageInfo& out, 
             out.il_only = true;
         out.managed = flags & 1;
         out.prefers_x86 = out.il_only && (flags & 0x20002) == 0x20002;
+        // An AnyCPU CLR 2 executable would otherwise start in FrameworkArm64, which has only CLR 4 and asks fondue
+        // to install NetFx3 even on an image with the full x86 runtime. Apply the same preference as /platform:anycpu32bitpreferred
+        // to v2 EXEs only, never to libraries or CLR 4 programs. The metadata root begins with BSJB and the runtime version.
+        if (!kX64 && out.il_only && !out.prefers_x86 && !(out.characteristics & IMAGE_FILE_DLL)) {
+            u32 metadata = 0;
+            u8 root[28];
+            if (read_rva(fd, out, dir(14) + 8, &metadata, sizeof metadata) && metadata && read_rva(fd, out, metadata, root, sizeof root) &&
+                !std::memcmp(root, "BSJB", 4) && rd<u32>(root + 12) >= 11 && !std::memcmp(root + 16, "v2.0.50727", 11) &&
+                access((fs_root() + "/Windows/Microsoft.NET/Framework/v2.0.50727/mscorwks.dll").c_str(), R_OK) == 0 && x86_allowed())
+                out.prefers_x86 = true;
+        }
         if (!out.il_only && out.machine != IMAGE_FILE_MACHINE_I386) return st::INVALID_IMAGE_FORMAT;
     }
     if (!out.size_of_image || out.size_of_headers > out.size_of_image) return st::INVALID_IMAGE_FORMAT;

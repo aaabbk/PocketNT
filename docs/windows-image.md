@@ -51,6 +51,21 @@ for Arm (index 2). *Download from Microsoft* and *Copy link* still refer to buil
 - File: `26300.10253.261210-2009.26H2_GE_RELEASE_SVC_IM_CLIENTMULTI_A64FRE_ZH-CN.esd` (5,842,843,118 bytes)
 - SHA-256: `6e951a3afa31bf0c573f7564001806e93011fe4fd067e38aa493f259e6cfbe53`
 
+### Enabling .NET Framework 3.5 on Android
+
+For an existing installation, update PocketNT **without uninstalling it or reinstalling Windows**. Close the old session, start Windows,
+then run `OptionalFeatures.exe` (or `pntshell.exe features` if the Control Panel still opens the empty Microsoft dialog).
+In **Windows Features (PocketNT compatibility mode)** check **.NET Framework 3.5**, click **OK**, and choose the same original ESD in
+Android. For the local Chinese build, use the exact file above, not the download for 26300.10251. Keep PocketNT open during verification.
+
+The installer checks the ESD and matches the guest's Windows and CLR files before adding the VC80/VC90 assemblies to WinSxS.
+On a new installation from a suitable image those files are included already. A checked box means the dependencies were found,
+not that the runtime passed. Click **OK** to repeat the test. Expect **x64** and **AnyCPU** to both pass: each runs CLR 2,
+constructs a .NET 3.0 ServiceModel attribute and sums a sequence with LINQ 3.5. `pntshell.exe netfx3-test` repeats just this test.
+
+This is a compatibility feature for images that contain the framework, not the Windows servicing stack. It does not change CBS state,
+remove shared dependencies, download Windows components, or enable other Windows features. On Arm, legacy CLR 2 AnyCPU programs run as x86.
+
 ### Where the addresses come from
 
 Microsoft's catalogue lists the files with their addresses and sums. The Media Creation Tool asks a server for it:

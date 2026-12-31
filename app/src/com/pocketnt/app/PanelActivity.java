@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -1235,6 +1236,13 @@ abstract class PanelActivity extends Activity implements Link.Listener {
     /** The taskbar's button for the bar was tapped. That touch has hidden it if it was there. */
     void menuAsked() {
         if (panel != null && SystemClock.uptimeMillis() - barLeft > 1000) showBar(true);
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == NetFx3.PICK && result == RESULT_OK && data != null && data.getData() != null)
+            NetFx3.install(this, data.getData());
     }
 
     /** Starts a program of Windows, with its arguments after tabs. */
